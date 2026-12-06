@@ -1,0 +1,12 @@
+node_modules/
+frontend/dist/
+__pycache__/
+*.pyc
+.venv/
+backend/.env
+backend/academia360.db*
+backend/storage/
+.pytest_cache/
+.hypothesis/
+frontend/dist-demo/
+*.zip

@@ -1,0 +1,37 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BASE_DIR = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=BASE_DIR / ".env", env_file_encoding="utf-8", extra="ignore")
+
+    app_name: str = "ACADEMIA 360"
+    environment: str = "development"
+    database_url: str = f"sqlite:///{(BASE_DIR / 'academia360.db').as_posix()}"
+    storage_dir: Path = BASE_DIR / "storage"
+    secret_key: str = "change-me-in-production-use-a-long-random-string"
+    access_token_minutes: int = 60 * 24 * 7
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    default_timezone: str = "Asia/Kolkata"
+    max_upload_mb: int = 100
+    ai_provider: str = "gemini"  # gemini | anthropic
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-2.5-flash"
+    anthropic_api_key: str | None = None
+    anthropic_model: str = "claude-sonnet-5-5"
+    similarity_threshold: float = 0.45
+
+    @property
+    def cors_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    s = Settings()
+    s.storage_dir.mkdir(parents=True, exist_ok=True)
+    return s

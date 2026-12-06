@@ -1,0 +1,1070 @@
+/**
+ * In-browser port of the ACADEMIA 360 FastAPI backend, used only by the demo build.
+ * Same endpoints, rules and messages; data lives in this browser (localStorage).
+ */
+import seed from "./seed.json";
+import { evaluate, finalMarks, fmtLocal, q2, validate, type Evaluation, type Policy } from "./engine";
+import { hmac, sha256 } from "./sha256";
+import { pdfDocument, xlsxWorkbook, zipFiles } from "./writers";
+
+type Row = Record<string, any>;
+type State = { v: number; tables: Record<string, Row[]>; files: Record<string, string>; secret: string };
+const KEY = "a360.demo.v1";
+const DEMO_PASSWORD = "demo1234";
+let S: State;
+
+class Http extends Error { constructor(public status: number, msg: string) { super(msg); } }
+const err = (status: number, msg: string): never => { throw new Http(status, msg); };
+
+/* ---------------- storage ---------------- */
+const b64 = {
+  enc(u: Uint8Array) { let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); },
+  dec(s: string) { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; },
+};
+const uid = () => crypto.randomUUID().replace(/-/g, "");
+const now = () => new Date();
+const iso = (d: Date) => d.toISOString();
+const D = (s: string | null | undefined) => (s ? new Date(s) : null) as Date;
+const T = (name: string) => S.tables[name];
+const get = (name: string, id: string | null | undefined) => (id ? T(name).find((r) => r.id === id) : undefined);
+
+function fresh(): State {
+  const data = JSON.parse(JSON.stringify(seed)) as { seeded_at: string; tables: Record<string, Row[]>; files: Record<string, string> };
+  // Shift every timestamp so the demo is always "today": upcoming deadlines stay upcoming.
+  // whole days, so an 11:59 PM deadline stays 11:59 PM
+  const shift = Math.round((Date.now() - new Date(data.seeded_at).getTime()) / 86400000) * 86400000;
+  const dt = /^(created_at|updated_at|deadline|opens_at|hard_cutoff|received_at|requested_deadline|granted_deadline|decided_at|released_at|resolved_at|at)$/;
+  for (const rows of Object.values(data.tables)) for (const r of rows) for (const k of Object.keys(r))
+    if (dt.test(k) && typeof r[k] === "string") r[k] = new Date(new Date(r[k]).getTime() + shift).toISOString();
+  const st: State = { v: 1, tables: data.tables, files: data.files, secret: uid() + uid() };
+  S = st;
+  for (const s of T("submissions")) s.signature = sign(s);
+  // rebuild the hash chain over the shifted timestamps
+  let prev = GENESIS;
+  for (const e of T("audit_log").sort((a, b) => a.seq - b.seq)) { e.prev_hash = prev; e.hash = digestEntry(prev, e); prev = e.hash; }
+  return st;
+}
+
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) { const st = JSON.parse(raw); if (st.v === 1) { S = st; return; } }
+  } catch { /* storage unavailable or corrupt */ }
+  S = fresh();
+  persist();
+}
+let warned = false;
+function persist() {
+  try { localStorage.setItem(KEY, JSON.stringify(S)); }
+  catch { if (!warned) { warned = true; console.warn("Demo storage is full or unavailable; changes stay until you reload."); } }
+}
+export function resetDemo() { try { localStorage.removeItem(KEY); } catch { /* ignore */ } S = fresh(); persist(); }
+
+/* ---------------- audit ledger ---------------- */
+const GENESIS = "0".repeat(64);
+function stable(v: any): string {
+  if (v === null || v === undefined) return "null";
+  if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
+  if (typeof v === "object") return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}`;
+  return JSON.stringify(v);
+}
+function digestEntry(prev: string, e: Row) { return sha256(stable([prev, e.at, e.actor_id ?? null, e.action, e.entity, e.entity_id, e.data ?? {}])); }
+function audit(action: string, entity: string, entity_id: string, actor_id: string | null, data: Row = {}, workspace_id: string | null = null) {
+  const log = T("audit_log");
+  const last = log.reduce((m, e) => (e.seq > (m?.seq ?? 0) ? e : m), null as Row | null);
+  const e: Row = { seq: (last?.seq ?? 0) + 1, at: iso(now()), workspace_id, actor_id, action, entity, entity_id,
+    data: JSON.parse(JSON.stringify(data, (_, v) => (v instanceof Date ? v.toISOString() : v === undefined ? null : v))) };
+  e.prev_hash = last?.hash ?? GENESIS;
+  e.hash = digestEntry(e.prev_hash, e);
+  log.push(e);
+}
+function verifyChain() {
+  let prev = GENESIS, n = 0;
+  for (const e of [...T("audit_log")].sort((a, b) => a.seq - b.seq)) {
+    if (e.prev_hash !== prev || e.hash !== digestEntry(prev, e)) return { valid: false, broken_at: e.seq, checked: n };
+    prev = e.hash; n++;
+  }
+  return { valid: true, checked: n, head: prev };
+}
+
+function notify(ids: string[], kind: string, title: string, body = "", link: string | null = null) {
+  for (const u of new Set(ids.filter(Boolean))) T("notifications").push({ id: uid(), user_id: u, kind, title, body, link, read: false, created_at: iso(now()) });
+}
+
+/* ---------------- auth & membership ---------------- */
+function currentUser(headers: Headers): Row {
+  const t = headers.get("Authorization")?.replace("Bearer ", "") || "";
+  const u = t.startsWith("demo.") ? get("users", t.slice(5)) : undefined;
+  if (!u) err(401, "Not signed in");
+  return u!;
+}
+const classRole = (classId: string, userId: string) => T("class_members").find((m) => m.class_id === classId && m.user_id === userId)?.role ?? null;
+function requireMember(classId: string, u: Row) { const r = classRole(classId, u.id); if (!r) err(404, "Class not found"); return r as string; }
+function requireStaff(classId: string, u: Row) { const r = requireMember(classId, u); if (r !== "teacher" && r !== "ta") err(403, "Only class staff can do this"); return r; }
+const studentsOf = (classId: string) => T("class_members").filter((m) => m.class_id === classId && m.role === "student")
+  .map((m) => get("users", m.user_id)!).sort((a, b) => a.name.localeCompare(b.name));
+const studentIds = (classId: string) => T("class_members").filter((m) => m.class_id === classId && m.role === "student").map((m) => m.user_id);
+const staffIds = (classId: string) => T("class_members").filter((m) => m.class_id === classId && m.role !== "student").map((m) => m.user_id);
+
+/* ---------------- assess ---------------- */
+function policyFor(a: Row): Policy {
+  const cls = get("classes", a.class_id)!;
+  const ws = get("workspaces", cls.workspace_id)!;
+  return {
+    max_marks: a.max_marks, deadline: D(a.deadline), timezone: a.timezone, grace_minutes: a.grace_minutes, penalty_rate: a.penalty_rate,
+    penalty_mode: a.penalty_mode, unit: a.penalty_unit, day_counting: a.day_counting, rounding: a.rounding, max_penalty: a.max_penalty ?? null,
+    min_marks: a.min_marks, hard_cutoff: D(a.hard_cutoff), holidays: new Set(T("holidays").filter((h) => h.workspace_id === ws.id).map((h) => h.day)),
+    weekend_days: new Set(ws.weekend_days || []),
+  };
+}
+function adjustments(aid: string, sid: string) {
+  const rows = T("extensions").filter((e) => e.assignment_id === aid && e.student_id === sid && e.status === "approved");
+  const ds = rows.filter((r) => r.kind === "extension" && r.granted_deadline).map((r) => D(r.granted_deadline));
+  return { ext: ds.length ? new Date(Math.max(...ds.map(Number))) : null, exemption: rows.find((r) => r.kind === "exemption") ?? null };
+}
+function evalSub(a: Row, receivedAt: Date, sid: string, pol = policyFor(a)) {
+  const { ext, exemption } = adjustments(a.id, sid);
+  return evaluate(pol, receivedAt, { extended: ext, exempt: !!exemption, exemptReason: exemption?.reason });
+}
+const subsFor = (aid: string, sid: string) => T("submissions").filter((s) => s.assignment_id === aid && s.student_id === sid).sort((x, y) => x.version - y.version);
+const gradeFor = (aid: string, sid: string) => T("grades").find((g) => g.assignment_id === aid && g.student_id === sid);
+
+type Assessment = { student: Row; state: string; submission: Row | null; versions: number; evaluation: Evaluation | null; grade: Row | null;
+  penalty: number; final: number | null; explanation: string[]; effective_deadline: Date };
+
+function assess(a: Row, student: Row, pol = policyFor(a)): Assessment {
+  const subs = subsFor(a.id, student.id);
+  const accepted = subs.map((s) => [s, evalSub(a, D(s.received_at), student.id, pol)] as const).filter(([, e]) => e.accepted);
+  let pick: readonly [Row, Evaluation] | null = accepted.length ? accepted[accepted.length - 1] : null;
+  if (pick && a.graded_version === "latest_on_time") {
+    const ot = accepted.filter(([, e]) => e.status === "on_time" || e.status === "within_grace");
+    if (ot.length) pick = ot[ot.length - 1];
+  }
+  const [sub, ev] = pick ?? [null, null];
+  const grade = gradeFor(a.id, student.id) ?? null;
+  const { ext } = adjustments(a.id, student.id);
+  const eff = ext && ext > D(a.deadline) ? ext : D(a.deadline);
+  const explanation = ev ? [...ev.explanation] : [];
+  let penalty = ev ? ev.penalty : 0;
+  let final: number | null = null;
+  if (grade && ev) {
+    let used = ev;
+    if (grade.penalty_override !== null && grade.penalty_override !== undefined) {
+      used = { ...ev, penalty: grade.penalty_override };
+      explanation.push(`Teacher set the penalty to ${grade.penalty_override}: ${grade.override_reason}.`);
+    }
+    penalty = used.penalty;
+    const [f, notes] = finalMarks(pol, grade.awarded, used);
+    final = f; explanation.push(...notes);
+  } else if (grade && !ev) { final = grade.awarded; explanation.push("Graded by your teacher without an online submission."); }
+  let state: string;
+  const t = now();
+  if (!sub) {
+    state = subs.length ? "rejected" : a.opens_at && t < D(a.opens_at) ? "not_open" : t > eff ? "missing" : "pending";
+    if (grade) state = grade.status === "released" ? "released" : "graded";
+  } else if (grade) state = grade.status === "released" ? "released" : "graded";
+  else state = ev!.status === "late" ? "late" : "submitted";
+  return { student, state, submission: sub, versions: subs.length, evaluation: ev, grade, penalty, final, explanation, effective_deadline: eff };
+}
+
+/* ---------------- serializers ---------------- */
+const userOut = (u: Row) => ({ id: u.id, name: u.name, email: u.email, role: u.role, roll_number: u.roll_number });
+const classOut = (c: Row, role: string | null, extra: Row = {}) => ({ id: c.id, name: c.name, subject_code: c.subject_code, section: c.section,
+  term: c.term, description: c.description, join_code: role === "teacher" || role === "ta" ? c.join_code : null, color: c.color, archived: c.archived, role, ...extra });
+const criteriaOf = (aid: string) => T("rubric_criteria").filter((c) => c.assignment_id === aid).sort((x, y) => x.position - y.position);
+const assignmentOut = (a: Row, extra: Row = {}) => ({
+  id: a.id, class_id: a.class_id, title: a.title, description: a.description, kind: a.kind, max_marks: a.max_marks, opens_at: a.opens_at,
+  deadline: a.deadline, timezone: a.timezone, status: a.status, created_at: a.created_at,
+  policy: { grace_minutes: a.grace_minutes, penalty_rate: a.penalty_rate, penalty_mode: a.penalty_mode, penalty_unit: a.penalty_unit,
+    day_counting: a.day_counting, rounding: a.rounding, max_penalty: a.max_penalty ?? null, min_marks: a.min_marks, hard_cutoff: a.hard_cutoff },
+  allowed_types: a.allowed_types, max_file_mb: a.max_file_mb, max_versions: a.max_versions, graded_version: a.graded_version,
+  criteria: criteriaOf(a.id).map((c) => ({ id: c.id, title: c.title, description: c.description, max_marks: c.max_marks })), ...extra,
+});
+const submissionOut = (s: Row, ev?: Evaluation | null) => ({ id: s.id, version: s.version, filename: s.filename, size_bytes: s.size_bytes,
+  content_type: s.content_type, sha256: s.sha256, received_at: s.received_at, receipt_id: s.receipt_id, status_at_receipt: s.status_at_receipt,
+  note: s.note, page_count: s.page_count, word_count: s.word_count, current_status: ev ? ev.status : null });
+function assessmentOut(r: Assessment, detail = true) {
+  const g = r.grade, ev = r.evaluation;
+  const hide = !!g && g.status !== "released" && !detail;
+  return {
+    student: userOut(r.student),
+    state: hide && r.submission ? (ev?.status === "late" ? "late" : "submitted") : r.state,
+    versions: r.versions, submission: r.submission ? submissionOut(r.submission, ev) : null,
+    evaluation: ev ? { status: ev.status, late_seconds: ev.late_seconds, elapsed_units: ev.elapsed_units, counted_units: ev.counted_units, penalty: ev.penalty, exempt: ev.exempt } : null,
+    effective_deadline: iso(r.effective_deadline), penalty: r.penalty,
+    grade: !g || hide ? null : { awarded: g.awarded, feedback: g.feedback, criteria_scores: g.criteria_scores, status: g.status, released_at: g.released_at,
+      penalty_override: g.penalty_override ?? null, override_reason: g.override_reason, ai_assisted: !!g.ai_assisted },
+    final: hide ? null : r.final, explanation: hide ? (ev ? [...ev.explanation] : []) : r.explanation,
+  };
+}
+
+/* ---------------- files ---------------- */
+const DEFAULT_TYPES = ["pdf", "docx", "pptx", "xlsx", "zip", "txt", "md", "py", "java", "c", "cpp", "js", "ts", "sql", "ipynb", "png", "jpg", "jpeg", "mp4"];
+const TEXT_TYPES = new Set(["txt", "md", "py", "java", "c", "cpp", "h", "js", "ts", "sql", "csv", "html", "css", "ipynb", "json", "r", "go", "rs"]);
+const MIME: Row = { pdf: "application/pdf", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", zip: "application/zip",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", mp4: "video/mp4" };
+const startsWith = (b: Uint8Array, sig: number[], at = 0) => sig.every((x, i) => b[at + i] === x);
+function indexOfBytes(b: Uint8Array, sig: number[], from = 0) { outer: for (let i = from; i <= b.length - sig.length; i++) { for (let j = 0; j < sig.length; j++) if (b[i + j] !== sig[j]) continue outer; return i; } return -1; }
+const ascii = (s: string) => Array.from(s, (ch) => ch.charCodeAt(0));
+const includesAscii = (b: Uint8Array, needle: string) => indexOfBytes(b, ascii(needle)) >= 0;
+
+function inspect(data: Uint8Array, filename: string, allowed: string[], maxMb: number) {
+  const ext = (filename.split(".").pop() || "").toLowerCase();
+  const ok = (allowed?.length ? allowed : DEFAULT_TYPES).map((x) => x.toLowerCase());
+  if (!filename.includes(".")) err(422, "The file has no extension, so its type cannot be checked.");
+  if (!ok.includes(ext)) err(422, `.${ext} files are not accepted for this assignment. Allowed: ${ok.map((x) => "." + x).join(", ")}.`);
+  if (data.length === 0) err(422, "The file is empty (0 bytes).");
+  if (data.length > maxMb * 1048576) err(422, `The file is ${(data.length / 1048576).toFixed(1)} MB; the limit is ${maxMb} MB.`);
+  let pages: number | null = null, text: string | null = null;
+  if (ext === "pdf") {
+    if (!startsWith(data, ascii("%PDF"))) err(422, "This file is named .pdf but is not a PDF.");
+    const body = new TextDecoder("latin1").decode(data);
+    if (!body.trimEnd().endsWith("%%EOF") && !body.slice(-2048).includes("%%EOF")) err(422, "The PDF appears to be corrupted and cannot be opened.");
+    if (/\/Encrypt\s/.test(body)) err(422, "The PDF is password-protected. Remove the password and upload again.");
+    pages = (body.match(/\/Type\s*\/Page(?!s)/g) || []).length || null;
+  } else if (["docx", "pptx", "xlsx", "zip"].includes(ext)) {
+    if (!startsWith(data, [0x50, 0x4b, 0x03, 0x04])) err(422, `This file is named .${ext} but its contents do not match.`);
+    if (indexOfBytes(data, [0x50, 0x4b, 0x05, 0x06], Math.max(0, data.length - 65557)) < 0) err(422, `The .${ext} file is corrupted and cannot be opened.`);
+    const marker: Row = { docx: "word/document.xml", pptx: "ppt/presentation.xml", xlsx: "xl/workbook.xml" };
+    if (marker[ext] && !includesAscii(data, marker[ext])) err(422, `This is not a valid .${ext} file.`);
+  } else if (ext === "png") { if (!startsWith(data, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) err(422, "This file is named .png but is not a PNG image."); }
+  else if (ext === "jpg" || ext === "jpeg") { if (!startsWith(data, [0xff, 0xd8, 0xff])) err(422, "This file is named .jpg but is not a JPEG image."); }
+  else if (ext === "mp4") { if (!startsWith(data, ascii("ftyp"), 4)) err(422, "This file is named .mp4 but is not an MP4 video."); }
+  else if (TEXT_TYPES.has(ext)) {
+    try { text = new TextDecoder("utf-8", { fatal: true }).decode(data); } catch { err(422, "The file is not valid UTF-8 text."); }
+    if (!text!.trim()) err(422, "The file contains only whitespace.");
+  }
+  const words = text ? (text.match(/\w+/g) || []).length : ext === "pdf" || ext === "docx" ? 0 : null;
+  return { ext, content_type: MIME[ext] || (TEXT_TYPES.has(ext) ? "text/plain" : "application/octet-stream"), sha: sha256(data), size: data.length,
+    pages, text: text ? text.slice(0, 500000) : null, words };
+}
+const safeName = (n: string) => (n.split(/[\\/]/).pop() || "file").replace(/[^A-Za-z0-9._ -]+/g, "_").replace(/^[ .]+|[ .]+$/g, "").slice(0, 150) || "file";
+const ALPH = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const rand = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (x) => ALPH[x % ALPH.length]).join("");
+const newReceipt = () => { const r = rand(12); return `A360-${r.slice(0, 4)}-${r.slice(4, 8)}-${r.slice(8)}`; };
+const sign = (s: Row) => hmac(S.secret, [s.receipt_id, s.sha256, s.received_at, s.student_id, s.assignment_id, String(s.version)].join("|"));
+
+/* ---------------- analytics / similarity / copilot ---------------- */
+function riskFor(recs: [Row, Assessment][], t: Date) {
+  const due = recs.filter(([, r]) => r.effective_deadline <= t || r.submission);
+  const reasons: string[] = []; let score = 0;
+  if (!due.length) return { level: "none", score: 0, reasons };
+  const missing = due.filter(([, r]) => r.state === "missing").map(([a]) => a);
+  const late = due.filter(([, r]) => r.evaluation?.status === "late");
+  const pcts = due.filter(([, r]) => r.final !== null && r.grade?.status === "released").map(([a, r]) => (r.final! / a.max_marks) * 100);
+  if (missing.length) { score += 25 * missing.length; reasons.push(`${missing.length} missing assignment(s): ${missing.slice(0, 3).map((a) => a.title).join(", ")}`); }
+  const recent = due.slice(-3);
+  if (recent.length >= 2 && recent.filter(([, r]) => r.state === "missing" || r.evaluation?.status === "late").length >= 2) { score += 15; reasons.push("2 or more of the last 3 assignments were late or missing"); }
+  if (late.length && late.length / due.length >= 0.5) { score += 20; reasons.push(`Late on ${late.length} of ${due.length} assignments`); }
+  if (pcts.length) {
+    const avg = pcts.reduce((s, x) => s + x, 0) / pcts.length;
+    if (avg < 40) { score += 45; reasons.push(`Average score ${avg.toFixed(0)}% is below 40%`); }
+    else if (avg < 55) { score += 20; reasons.push(`Average score ${avg.toFixed(0)}% is below 55%`); }
+    if (pcts.length >= 3 && pcts[pcts.length - 1] < pcts[pcts.length - 3] - 15) { score += 20; reasons.push(`Scores dropped from ${pcts[pcts.length - 3].toFixed(0)}% to ${pcts[pcts.length - 1].toFixed(0)}% over the last three`); }
+  }
+  return { level: score >= 45 ? "high" : score >= 20 ? "medium" : "low", score: Math.min(score, 100), reasons };
+}
+function classAnalytics(classId: string) {
+  const t = now();
+  const as = T("assignments").filter((a) => a.class_id === classId && a.status !== "draft").sort((x, y) => +D(x.deadline) - +D(y.deadline));
+  const st = studentsOf(classId);
+  const m = new Map<string, Assessment>();
+  for (const a of as) { const p = policyFor(a); for (const s of st) m.set(a.id + s.id, assess(a, s, p)); }
+  const per = as.map((a) => {
+    const rows = st.map((s) => m.get(a.id + s.id)!);
+    const sub = rows.filter((r) => r.submission); const ot = sub.filter((r) => r.evaluation!.status !== "late");
+    const graded = rows.filter((r) => r.final !== null);
+    const avg = graded.length ? (graded.reduce((s, r) => s + r.final!, 0) / graded.length / a.max_marks) * 100 : null;
+    const dist = [0, 0, 0, 0, 0];
+    for (const r of graded) dist[Math.min(Math.floor(((r.final! / a.max_marks) * 100) / 20), 4)]++;
+    return { id: a.id, title: a.title, deadline: a.deadline, max_marks: a.max_marks, students: rows.length, submitted: sub.length, on_time: ot.length,
+      late: sub.length - ot.length, missing: rows.filter((r) => r.state === "missing").length, graded: graded.length,
+      avg_pct: avg === null ? null : Math.round(avg * 10) / 10, distribution: dist, past_deadline: D(a.deadline) <= t };
+  });
+  const students = st.map((s) => {
+    const recs = as.map((a) => [a, m.get(a.id + s.id)!] as [Row, Assessment]);
+    const due = recs.filter(([a, r]) => D(a.deadline) <= t || r.submission);
+    const sub = due.filter(([, r]) => r.submission); const ot = sub.filter(([, r]) => r.evaluation!.status !== "late");
+    const gr = recs.filter(([, r]) => r.final !== null);
+    const avg = gr.length ? (gr.reduce((x, [a, r]) => x + r.final! / a.max_marks, 0) / gr.length) * 100 : null;
+    return { student: { id: s.id, name: s.name, roll_number: s.roll_number, email: s.email },
+      completion_pct: due.length ? Math.round((sub.length / due.length) * 100) : null, on_time_pct: sub.length ? Math.round((ot.length / sub.length) * 100) : null,
+      avg_pct: avg === null ? null : Math.round(avg * 10) / 10, missing: due.filter(([, r]) => r.state === "missing").length, risk: riskFor(recs, t) };
+  });
+  const past = per.filter((p) => p.past_deadline);
+  const tdue = past.reduce((s, p) => s + p.students, 0), tsub = past.reduce((s, p) => s + p.submitted, 0);
+  const allSub = per.reduce((s, p) => s + p.submitted, 0);
+  return { assignments: per, students, summary: { students: st.length, assignments: as.length,
+    submission_rate: tdue ? Math.round((tsub / tdue) * 1000) / 10 : null,
+    on_time_rate: allSub ? Math.round((per.reduce((s, p) => s + p.on_time, 0) / allSub) * 1000) / 10 : null,
+    at_risk: students.filter((p) => p.risk.level === "high" || p.risk.level === "medium").length,
+    to_grade: per.reduce((s, p) => s + Math.max(0, p.submitted - p.graded), 0) } };
+}
+const norm = (t: string) => t.toLowerCase().replace(/#.*|\/\/.*/g, " ").match(/[a-z0-9_]+/g) || [];
+const shingles = (w: string[], k = 5) => w.length < k ? new Set(w.length ? [w.join(" ")] : []) : new Set(w.slice(0, w.length - k + 1).map((_, i) => w.slice(i, i + k).join(" ")));
+function similarity(items: Row[], th: number) {
+  const prep: Row[] = items.map((it) => { const w = norm(it.text || ""); return { ...it, w, sh: shingles(w) }; });
+  const pairs: Row[] = [];
+  for (let i = 0; i < prep.length; i++) for (let j = i + 1; j < prep.length; j++) {
+    const a = prep[i], b = prep[j];
+    const identical = a.sha256 === b.sha256;
+    let inter = 0; for (const x of a.sh) if (b.sh.has(x)) inter++;
+    const uni = a.sh.size + b.sh.size - inter;
+    const score = identical ? 1 : a.sh.size && b.sh.size ? inter / uni : 0;
+    if (score < th) continue;
+    const runs: string[][] = []; let start = -1, last = -1;
+    for (let k = 0; k <= a.w.length - 5; k++) {
+      if (b.sh.has(a.w.slice(k, k + 5).join(" "))) { if (start < 0) start = k; last = k; }
+      else if (start >= 0) { runs.push(a.w.slice(start, last + 5)); start = -1; }
+    }
+    if (start >= 0) runs.push(a.w.slice(start, last + 5));
+    runs.sort((x, y) => y.length - x.length);
+    pairs.push({ a: { student_id: a.student_id, name: a.name }, b: { student_id: b.student_id, name: b.name }, score: Math.round(score * 1000) / 1000,
+      identical_file: identical, evidence: identical ? [] : runs.slice(0, 3).map((r) => r.slice(0, 40).join(" ") + (r.length > 40 ? " …" : "")),
+      note: identical ? "Byte-for-byte identical files." : score >= 0.95 ? "Near-identical text; check for a shared template or starter code." : "Substantial overlapping passages." });
+  }
+  return pairs.sort((x, y) => y.score - x.score);
+}
+const fmtShort = (d: Date, tz: string) => new Intl.DateTimeFormat("en-IN", { timeZone: tz, weekday: "short", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: true }).format(d);
+function copilot(u: Row, question: string) {
+  const q = question.toLowerCase().trim();
+  const mem = T("class_members").filter((m) => m.user_id === u.id);
+  const cids = mem.map((m) => m.class_id), staff = mem.filter((m) => m.role !== "student").map((m) => m.class_id);
+  const as = T("assignments").filter((a) => cids.includes(a.class_id) && a.status !== "draft").sort((x, y) => +D(x.deadline) - +D(y.deadline));
+  const t = now();
+  let target: Row | null = null, best = 0;
+  for (const a of as) { const sc = (a.title.toLowerCase().match(/[a-z0-9]+/g) || []).filter((w: string) => w.length > 2 && q.includes(w)).length; if (sc > best) { best = sc; target = a; } }
+  const studs = (a: Row) => studentsOf(a.class_id);
+  if (staff.length && /(haven'?t|not|missing|who).*(submit)/.test(q)) {
+    const pool = as.filter((a) => staff.includes(a.class_id));
+    const a = target && staff.includes(target.class_id) ? target : [...pool].reverse().find((x) => D(x.deadline) < t) ?? pool[pool.length - 1];
+    if (!a) return { answer: "You have no assignments yet.", items: [] };
+    const p = policyFor(a); const st = studs(a); const miss = st.filter((s) => !assess(a, s, p).submission);
+    return { answer: `${miss.length} of ${st.length} students have not submitted "${a.title}".`, items: miss.map((s) => s.name + (s.roll_number ? ` (${s.roll_number})` : "")), link: `/assignments/${a.id}` };
+  }
+  if (staff.length && /(awaiting|need|pending|left).*(grad|evaluat|mark)|ungraded/.test(q)) {
+    const items = as.filter((a) => staff.includes(a.class_id)).map((a) => { const p = policyFor(a); const n = studs(a).filter((s) => { const r = assess(a, s, p); return r.submission && !r.grade; }).length; return n ? `${a.title}: ${n} to grade` : ""; }).filter(Boolean);
+    return { answer: items.length ? "Here is what is waiting for evaluation." : "Nothing is waiting for evaluation.", items };
+  }
+  if (staff.length && /late/.test(q) && /report|list|who/.test(q)) {
+    const pool = target && staff.includes(target.class_id) ? [target] : as.filter((a) => staff.includes(a.class_id));
+    const items: string[] = [];
+    for (const a of pool) { const p = policyFor(a); for (const s of studs(a)) { const r = assess(a, s, p); if (r.evaluation?.status === "late") items.push(`${s.name} — ${a.title}: penalty ${r.penalty}`); } }
+    return { answer: `${items.length} late submission(s).`, items };
+  }
+  if (/next|upcoming|due|deadline/.test(q)) {
+    const up = as.filter((a) => !staff.includes(a.class_id)).map((a) => [assess(a, u), a] as const).filter(([r]) => r.state === "pending" && r.effective_deadline > t)
+      .sort(([x], [y]) => +x.effective_deadline - +y.effective_deadline);
+    if (!up.length) return { answer: "You have no pending deadlines. Nice.", items: [] };
+    const [r, a] = up[0];
+    return { answer: `Your next deadline is "${a.title}" on ${fmtShort(r.effective_deadline, a.timezone)}.`, items: up.slice(0, 5).map(([rr, x]) => `${x.title} — ${fmtShort(rr.effective_deadline, x.timezone)}`), link: `/assignments/${a.id}` };
+  }
+  const pool = as.filter((a) => !staff.includes(a.class_id));
+  const marksQ = /why|deduct|penalt|lost|marks|grade|score|feedback|got/.test(q);
+  if (!target && pool.length) {
+    if (marksQ) { const rel = pool.filter((a) => gradeFor(a.id, u.id)?.status === "released"); if (rel.length) target = rel[rel.length - 1]; }
+    if (!target) { const past = pool.filter((a) => D(a.deadline) <= t); target = past.length ? past[past.length - 1] : pool[0]; }
+  }
+  if (target && !staff.includes(target.class_id)) {
+    const r = assess(target, u);
+    if (/submit|upload|receiv/.test(q)) {
+      if (r.submission) { const s = r.submission; return { answer: `Yes. "${target.title}" was received on ${fmtShort(D(s.received_at), target.timezone)} (version ${s.version}, receipt ${s.receipt_id}).`, items: [`File: ${s.filename}`, `SHA-256: ${s.sha256.slice(0, 16)}…`], link: `/assignments/${target.id}` }; }
+      return { answer: `No submission found for "${target.title}" yet.`, items: [], link: `/assignments/${target.id}` };
+    }
+    if (marksQ) {
+      if (!r.grade || r.grade.status !== "released") return { answer: `"${target.title}" has not been graded and released yet.`, items: [...(r.evaluation ? [`Penalty if graded now: ${r.penalty}`] : []), ...r.explanation.slice(0, 3)], link: `/assignments/${target.id}` };
+      return { answer: `You received ${r.final} / ${target.max_marks} for "${target.title}" (awarded ${r.grade.awarded}, penalty ${r.penalty}).`, items: [...r.explanation, ...(r.grade.feedback ? [`Teacher feedback: ${r.grade.feedback}`] : [])], link: `/assignments/${target.id}` };
+    }
+  }
+  return { answer: "I can answer questions about your submissions, deadlines, penalties and marks.",
+    items: ["Did my assignment get submitted?", "What is my next deadline?", "Why did I lose marks?", ...(staff.length ? ["Who hasn't submitted?", "What is awaiting grading?", "Late submission report"] : [])] };
+}
+
+/* ---------------- GradeSense via the viewer's Claude ---------------- */
+let samplerP: Promise<any> | null = null;
+function sampler(): Promise<any> {
+  const host = (window as any).claude;
+  if (!host?.use) return Promise.resolve(null);
+  samplerP ??= host.use("sample").catch(() => null);
+  return samplerP!;
+}
+function aiCriteria(a: Row) {
+  const crit = criteriaOf(a.id);
+  return crit.length ? crit.map((c) => ({ id: c.id, title: c.title, description: c.description || "", max_marks: c.max_marks }))
+    : [{ id: "overall", title: "Overall quality", description: "Correctness, completeness, reasoning and presentation as asked in the instructions.", max_marks: a.max_marks }];
+}
+function aiPrompt(a: Row, crit: Row[], text: string, hasImages: boolean) {
+  const rubric = crit.map((c) => `- id=${c.id} | "${c.title}" (max ${c.max_marks}): ${c.description || "no extra guidance"}`).join("\n");
+  const source = hasImages ? "The attached images are the student's pages (possibly scanned or handwritten). Read every page carefully. Any extracted text follows and may be empty." : "The student's answer follows.";
+  return `You are an experienced university examiner helping a teacher mark one student's submission.
+Mark ONLY against the rubric. Be fair, strict and consistent; do not reward length or confident tone.
+
+Assignment: ${a.title}
+Instructions given to students: ${a.description || "(none)"}
+
+Rubric:
+${rubric}
+
+For each criterion give: score between 0 and its max in steps of 0.5; evidence = 1-2 short phrases copied EXACTLY from the submission (under 20 words each); reasoning in one or two sentences; missing = concepts or steps the answer should have had.
+Then give strengths (2-3), improvements (2-3), and feedback (3-5 sentences addressed to the student, specific and kind).
+Also report legibility ("typed", "clear handwriting", "hard to read" or "unreadable") and confidence ("high", "medium" or "low").
+
+Reply with only JSON:
+{"criteria":[{"id":"...","score":0,"evidence":["..."],"reasoning":"...","missing":["..."]}],"strengths":["..."],"improvements":["..."],"feedback":"...","legibility":"typed","confidence":"high"}
+
+${source}
+"""
+${text.slice(0, 60000)}
+"""`;
+}
+const squash = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+function aiNormalise(data: Row, crit: Row[], text: string, fromImages: boolean): Row {
+  const hay = squash(text || "");
+  const out = (Array.isArray(data?.criteria) ? data.criteria : []).map((it: Row) => {
+    const c = crit.find((x) => x.id === String(it.id)); if (!c) return null;
+    const score = Math.min(Math.max(Math.round(num(it.score) * 2) / 2, 0), c.max_marks);
+    const quotes = (Array.isArray(it.evidence) ? it.evidence : []).filter((e: any) => typeof e === "string" && e.trim()).slice(0, 3);
+    const found = quotes.filter((e: string) => hay && hay.includes(squash(e)));
+    return { id: c.id, title: c.title, max: c.max_marks, score, evidence: quotes, verified: found.length > 0 || (fromImages && quotes.length > 0),
+      read_from_image: fromImages && !found.length && quotes.length > 0, reasoning: String(it.reasoning || "").slice(0, 1000),
+      missing: (Array.isArray(it.missing) ? it.missing : []).map(String).slice(0, 6) };
+  }).filter(Boolean) as Row[];
+  if (crit.some((c) => !out.find((o) => o.id === c.id))) err(502, "Claude's answer skipped some rubric criteria. Try again.");
+  return { model: "Claude (your account)", criteria: out, strengths: (data.strengths || []).slice(0, 4), improvements: (data.improvements || []).slice(0, 4),
+    feedback: String(data.feedback || "").slice(0, 3000), legibility: data.legibility ?? null, confidence: data.confidence ?? null,
+    total: q2(out.reduce((s, c) => s + c.score, 0)) };
+}
+
+/* ---------------- request plumbing ---------------- */
+type Ctx = { u: () => Row; json: Row; form: FormData | null; query: URLSearchParams; headers: Headers };
+type Res = { status?: number; body?: any; blob?: Blob; filename?: string };
+type Handler = (p: string[], c: Ctx) => Res | any;
+const routes: [string, RegExp, Handler][] = [];
+const on = (m: string, path: string, h: Handler) => routes.push([m, new RegExp("^" + path.replace(/:\w+/g, "([^/]+)") + "$"), h]);
+const file = (data: Uint8Array | string, type: string, filename: string): Res => ({ blob: new Blob([data as BlobPart], { type }), filename });
+const num = (v: any, d = 0) => (v === null || v === undefined || v === "" ? d : Number(v));
+const reqd = (cond: any, msg: string, status = 422) => { if (!cond) err(status, msg); };
+const assignmentFor = (id: string, u: Row) => {
+  const a = get("assignments", id); if (!a) err(404, "Assignment not found");
+  const role = requireMember(a!.class_id, u); if (role === "student" && a!.status === "draft") err(404, "Assignment not found");
+  return [a!, role] as const;
+};
+const isDate = (s: any) => typeof s === "string" && /\d{4}-\d{2}-\d{2}T.*(Z|[+-]\d{2}:\d{2})$/.test(s);
+function attachInvites(u: Row) {
+  for (const inv of T("class_invites").filter((i) => i.email === u.email)) {
+    if (!classRole(inv.class_id, u.id)) { T("class_members").push({ id: uid(), class_id: inv.class_id, user_id: u.id, role: "student", created_at: iso(now()) }); if (inv.roll_number && !u.roll_number) u.roll_number = inv.roll_number; }
+    S.tables.class_invites = T("class_invites").filter((x) => x !== inv);
+  }
+}
+
+/* --- auth --- */
+on("POST", "/api/auth/register", (_, c) => {
+  const b = c.json; const email = String(b.email || "").trim().toLowerCase();
+  reqd(String(b.name || "").trim().length >= 2, "name: String should have at least 2 characters");
+  reqd(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email), "email: value is not a valid email address");
+  reqd(String(b.password || "").length >= 8, "password: String should have at least 8 characters");
+  reqd(["student", "teacher"].includes(b.role), "role: invalid role");
+  if (T("users").some((x) => x.email === email)) err(409, "An account with this email already exists");
+  const u: Row = { id: uid(), email, name: String(b.name).trim(), password_hash: sha256(b.password), role: b.role, roll_number: b.roll_number || null, workspace_id: null, is_active: true, notify_email: true, created_at: iso(now()) };
+  if (b.role === "teacher") { const ws = { id: uid(), name: b.institution || `${u.name.split(" ")[0]}'s workspace`, kind: "personal", timezone: "Asia/Kolkata", weekend_days: [6], created_at: iso(now()) }; T("workspaces").push(ws); u.workspace_id = ws.id; }
+  T("users").push(u); attachInvites(u);
+  audit("user.registered", "user", u.id, u.id, { role: u.role }, u.workspace_id);
+  return { token: "demo." + u.id, user: userOut(u) };
+});
+on("POST", "/api/auth/login", (_, c) => {
+  const u = T("users").find((x) => x.email === String(c.json.email || "").toLowerCase());
+  const ok = u && (u.password_hash ? u.password_hash === sha256(c.json.password || "") : c.json.password === DEMO_PASSWORD);
+  if (!ok) err(401, "Incorrect email or password");
+  attachInvites(u!);
+  return { token: "demo." + u!.id, user: userOut(u!) };
+});
+on("GET", "/api/auth/me", (_, c) => { const u = c.u(); return { ...userOut(u), notify_email: u.notify_email, workspace_id: u.workspace_id }; });
+on("PATCH", "/api/auth/me", (_, c) => { const u = c.u(); if (c.json.name) u.name = c.json.name; if ("roll_number" in c.json) u.roll_number = c.json.roll_number; return userOut(u); });
+
+/* --- classes --- */
+const COLORS = ["indigo", "emerald", "amber", "rose", "sky", "violet", "teal", "orange"];
+on("GET", "/api/classes", (_, c) => {
+  const u = c.u(); const t = now();
+  return T("class_members").filter((m) => m.user_id === u.id).map((m) => get("classes", m.class_id)!).sort((a, b) => a.created_at.localeCompare(b.created_at)).map((cl) => {
+    const as = T("assignments").filter((a) => a.class_id === cl.id && a.status !== "draft");
+    const up = as.filter((a) => D(a.deadline) > t).sort((x, y) => +D(x.deadline) - +D(y.deadline));
+    return classOut(cl, classRole(cl.id, u.id), { students: studentIds(cl.id).length, assignments: as.length, teacher: get("users", cl.owner_id)?.name, next_deadline: up[0]?.deadline ?? null, next_title: up[0]?.title ?? null });
+  });
+});
+on("POST", "/api/classes", (_, c) => {
+  const u = c.u(); if (u.role === "student") err(403, "Teachers only");
+  reqd(String(c.json.name || "").trim().length >= 2, "name: String should have at least 2 characters");
+  const count = T("classes").filter((x) => x.owner_id === u.id).length;
+  const cl: Row = { id: uid(), workspace_id: u.workspace_id, owner_id: u.id, join_code: rand(6), color: COLORS.includes(c.json.color) ? c.json.color : COLORS[count % 8], archived: false, created_at: iso(now()),
+    name: c.json.name.trim(), subject_code: c.json.subject_code || null, section: c.json.section || null, term: c.json.term || null, description: c.json.description || null };
+  T("classes").push(cl); T("class_members").push({ id: uid(), class_id: cl.id, user_id: u.id, role: "teacher", created_at: iso(now()) });
+  audit("class.created", "class", cl.id, u.id, { name: cl.name }, cl.workspace_id);
+  return classOut(cl, "teacher", { students: 0, assignments: 0 });
+});
+on("POST", "/api/classes/join", (_, c) => {
+  const u = c.u(); const cl = T("classes").find((x) => x.join_code === String(c.json.code || "").trim().toUpperCase());
+  if (!cl || cl.archived) err(404, "No active class with that code");
+  if (classRole(cl!.id, u.id)) err(409, "You are already in this class");
+  if (u.role !== "student") err(403, "Only student accounts can join with a code. Ask the owner to add you as a TA.");
+  T("class_members").push({ id: uid(), class_id: cl!.id, user_id: u.id, role: "student", created_at: iso(now()) });
+  audit("class.joined", "class", cl!.id, u.id); notify([cl!.owner_id], "class.joined", `${u.name} joined ${cl!.name}`, "", `/classes/${cl!.id}`);
+  return classOut(cl!, "student");
+});
+on("GET", "/api/classes/:id", ([id], c) => {
+  const u = c.u(); const role = requireMember(id, u); const cl = get("classes", id)!;
+  const mem = T("class_members").filter((m) => m.class_id === id);
+  const staff = mem.filter((m) => m.role !== "student").map((m) => ({ ...userOut(get("users", m.user_id)!), class_role: m.role }));
+  const studs = mem.filter((m) => m.role === "student").map((m) => ({ ...userOut(get("users", m.user_id)!), class_role: "student", joined_at: m.created_at })).sort((a, b) => a.name.localeCompare(b.name));
+  return classOut(cl, role, { staff, students: role !== "student" ? studs : [], student_count: studs.length,
+    invites: role !== "student" ? T("class_invites").filter((i) => i.class_id === id).map((i) => ({ id: i.id, email: i.email, name: i.name, roll_number: i.roll_number })) : [] });
+});
+on("POST", "/api/classes/:id/regenerate-code", ([id], c) => { requireStaff(id, c.u()); const cl = get("classes", id)!; cl.join_code = rand(6); return { join_code: cl.join_code }; });
+on("POST", "/api/classes/:id/roster/import", async ([id], c) => {
+  const u = c.u(); requireStaff(id, u);
+  const f = c.form?.get("file") as File | null; reqd(f, "Choose a CSV file");
+  const raw = (await f!.text()).replace(/^﻿/, "");
+  const lines = raw.split(/\r?\n/).filter((l) => l.trim());
+  const head = (lines.shift() || "").split(",").map((h) => h.trim().toLowerCase());
+  reqd(head.includes("email"), "The CSV needs a header row with at least an 'email' column (optionally name, roll_number).");
+  let added = 0, invited = 0, skipped = 0; const errors: string[] = [];
+  lines.forEach((line, i) => {
+    const cells = line.split(","); const row: Row = {}; head.forEach((h, j) => (row[h] = (cells[j] || "").trim()));
+    const email = (row.email || "").toLowerCase();
+    if (!email.includes("@")) { errors.push(`Row ${i + 2}: invalid email '${email}'`); return; }
+    const ex = T("users").find((x) => x.email === email);
+    if (ex) {
+      if (ex.role !== "student") { errors.push(`Row ${i + 2}: ${email} is not a student account`); return; }
+      if (classRole(id, ex.id)) { skipped++; return; }
+      T("class_members").push({ id: uid(), class_id: id, user_id: ex.id, role: "student", created_at: iso(now()) }); added++;
+    } else if (T("class_invites").some((x) => x.class_id === id && x.email === email)) skipped++;
+    else { T("class_invites").push({ id: uid(), class_id: id, email, name: row.name || null, roll_number: row.roll_number || null, created_at: iso(now()) }); invited++; }
+  });
+  audit("roster.imported", "class", id, u.id, { added, invited, skipped, errors: errors.length });
+  return { added, invited, skipped, errors: errors.slice(0, 50) };
+});
+on("DELETE", "/api/classes/:id/members/:uid", ([id, mid], c) => {
+  const u = c.u(); if (requireStaff(id, u) !== "teacher") err(403, "Only the class teacher can remove members");
+  const m = T("class_members").find((x) => x.class_id === id && x.user_id === mid); if (!m || m.role === "teacher") err(404, "Member not found");
+  S.tables.class_members = T("class_members").filter((x) => x !== m); audit("class.member_removed", "class", id, u.id, { user_id: mid }); return { ok: true };
+});
+on("POST", "/api/classes/:id/members/:uid/role", ([id, mid], c) => {
+  const u = c.u(); if (requireStaff(id, u) !== "teacher") err(403, "Only the class teacher can change roles");
+  const m = T("class_members").find((x) => x.class_id === id && x.user_id === mid); if (!m || m.role === "teacher") err(404, "Member not found");
+  m!.role = c.json.role; audit("class.role_changed", "class", id, u.id, { user_id: mid, role: c.json.role }); return { ok: true };
+});
+on("GET", "/api/classes/:id/announcements", ([id], c) => {
+  requireMember(id, c.u());
+  return T("comments").filter((x) => x.class_id === id && x.is_announcement).sort((a, b) => b.created_at.localeCompare(a.created_at)).map((r) => ({ id: r.id, body: r.body, created_at: r.created_at, author: get("users", r.author_id)?.name }));
+});
+on("POST", "/api/classes/:id/announcements", ([id], c) => {
+  const u = c.u(); requireStaff(id, u); const cl = get("classes", id)!;
+  const r = { id: uid(), class_id: id, assignment_id: null, author_id: u.id, body: c.json.body, is_announcement: true, created_at: iso(now()) };
+  T("comments").push(r); notify(studentIds(id), "announcement", `New announcement in ${cl.name}`, String(c.json.body).slice(0, 140), `/classes/${id}`); return { id: r.id };
+});
+on("GET", "/api/classes/:id/analytics", ([id], c) => { requireStaff(id, c.u()); return classAnalytics(id); });
+
+/* --- assignments --- */
+const POLICY_FIELDS = ["deadline", "timezone", "grace_minutes", "penalty_rate", "penalty_mode", "penalty_unit", "day_counting", "rounding", "max_penalty", "min_marks", "hard_cutoff", "max_marks"];
+function checkAssignment(b: Row) {
+  reqd(String(b.title || "").trim().length >= 2, "title: String should have at least 2 characters");
+  reqd(num(b.max_marks) > 0, "max_marks: Input should be greater than 0");
+  for (const k of ["deadline", "opens_at", "hard_cutoff"]) if (b[k] && !isDate(b[k])) err(422, `${k}: datetime must include a timezone offset`);
+  reqd(b.deadline, "deadline: Field required");
+  const crit = b.criteria || [];
+  const sum = q2(crit.reduce((s: number, x: Row) => s + num(x.max_marks), 0));
+  if (crit.length && sum !== q2(num(b.max_marks))) err(422, `Rubric criteria add up to ${sum}, but maximum marks is ${b.max_marks}`);
+  try {
+    validate({ max_marks: num(b.max_marks), deadline: D(b.deadline), timezone: b.timezone || "Asia/Kolkata", grace_minutes: num(b.grace_minutes), penalty_rate: num(b.penalty_rate),
+      penalty_mode: b.penalty_mode || "absolute", unit: b.penalty_unit || "day", day_counting: b.day_counting || "calendar", rounding: b.rounding || "ceil",
+      max_penalty: b.max_penalty ?? null, min_marks: num(b.min_marks), hard_cutoff: D(b.hard_cutoff), holidays: new Set(), weekend_days: new Set() });
+  } catch (e) { err(422, `Invalid policy: ${(e as Error).message}`); }
+  if (b.opens_at && D(b.opens_at) >= D(b.deadline)) err(422, "The opening time must be before the deadline");
+}
+function applyAssignment(a: Row, b: Row) {
+  const f = ["title", "description", "kind", "max_marks", "opens_at", "deadline", "timezone", "grace_minutes", "penalty_rate", "penalty_mode", "penalty_unit", "day_counting", "rounding", "max_penalty", "min_marks", "hard_cutoff", "allowed_types", "max_file_mb", "max_versions", "graded_version", "status"];
+  const defaults: Row = { description: "", kind: "document", timezone: "Asia/Kolkata", grace_minutes: 0, penalty_rate: 0, penalty_mode: "absolute", penalty_unit: "day", day_counting: "calendar", rounding: "ceil", max_penalty: null, min_marks: 0, opens_at: null, hard_cutoff: null, allowed_types: DEFAULT_TYPES, max_file_mb: 25, max_versions: 10, graded_version: "latest", status: "published" };
+  for (const k of f) a[k] = b[k] !== undefined ? b[k] : a[k] ?? defaults[k];
+  for (const k of ["deadline", "opens_at", "hard_cutoff"]) if (a[k]) a[k] = iso(D(a[k]));
+  if (!a.allowed_types?.length) a.allowed_types = DEFAULT_TYPES;
+}
+function syncCriteria(aid: string, crit: Row[]) {
+  const keep: Row[] = [];
+  crit.forEach((x, i) => {
+    let row = x.id ? T("rubric_criteria").find((r) => r.id === x.id && r.assignment_id === aid) : undefined;
+    if (!row) { row = { id: uid(), assignment_id: aid }; T("rubric_criteria").push(row); }
+    Object.assign(row, { title: x.title, description: x.description || "", max_marks: num(x.max_marks), position: i }); keep.push(row);
+  });
+  S.tables.rubric_criteria = T("rubric_criteria").filter((r) => r.assignment_id !== aid || keep.includes(r));
+}
+on("GET", "/api/classes/:id/assignments", ([id], c) => {
+  const u = c.u(); const role = requireMember(id, u);
+  const rows = T("assignments").filter((a) => a.class_id === id && (role !== "student" || a.status !== "draft")).sort((x, y) => y.deadline.localeCompare(x.deadline));
+  const st = role !== "student" ? studentsOf(id) : [];
+  return rows.map((a) => {
+    const p = policyFor(a);
+    if (role === "student") return assignmentOut(a, { me: assessmentOut(assess(a, u, p), false) });
+    const r = st.map((s) => assess(a, s, p));
+    return assignmentOut(a, { stats: { students: r.length, submitted: r.filter((x) => x.submission).length, late: r.filter((x) => x.evaluation?.status === "late").length,
+      missing: r.filter((x) => x.state === "missing").length, graded: r.filter((x) => x.grade).length, released: r.filter((x) => x.grade?.status === "released").length } });
+  });
+});
+on("POST", "/api/classes/:id/assignments", ([id], c) => {
+  const u = c.u(); requireStaff(id, u); checkAssignment(c.json);
+  const a: Row = { id: uid(), class_id: id, created_by: u.id, created_at: iso(now()) }; applyAssignment(a, c.json); T("assignments").push(a); syncCriteria(a.id, c.json.criteria || []);
+  const cl = get("classes", id)!;
+  audit("assignment.created", "assignment", a.id, u.id, { ...Object.fromEntries(POLICY_FIELDS.map((k) => [k, a[k]])), title: a.title }, cl.workspace_id);
+  if (a.status === "published") notify(studentIds(id), "assignment.new", `New assignment: ${a.title}`, `${cl.name} · due ${a.deadline}`, `/assignments/${a.id}`);
+  return assignmentOut(a);
+});
+on("GET", "/api/assignments/:id", ([id], c) => {
+  const u = c.u(); const [a, role] = assignmentFor(id, u);
+  return assignmentOut(a, { class_name: get("classes", a.class_id)!.name, role, ...(role === "student" ? { me: assessmentOut(assess(a, u), false) } : {}) });
+});
+on("PUT", "/api/assignments/:id", ([id], c) => {
+  const u = c.u(); const [a] = assignmentFor(id, u); requireStaff(a.class_id, u); checkAssignment(c.json);
+  const before = Object.fromEntries(POLICY_FIELDS.map((k) => [k, a[k]])); const wasDraft = a.status === "draft";
+  const copy = { ...a }; applyAssignment(copy, c.json);
+  const changed: Row = {};
+  for (const k of POLICY_FIELDS) { const x = before[k], y = copy[k]; const same = x && y && typeof x === "string" && isDate(x) ? +D(x) === +D(y) : String(x ?? null) === String(y ?? null); if (!same) changed[k] = { from: x, to: y }; }
+  if (Object.keys(changed).length && !wasDraft && !c.json.change_reason) err(422, "Changing the deadline or penalty policy of a published assignment needs a reason (students will see it).");
+  Object.assign(a, copy); syncCriteria(a.id, c.json.criteria || []);
+  audit("assignment.updated", "assignment", a.id, u.id, { policy_changes: changed, reason: c.json.change_reason ?? null });
+  if (wasDraft && a.status === "published") notify(studentIds(a.class_id), "assignment.new", `New assignment: ${a.title}`, "", `/assignments/${a.id}`);
+  else if (Object.keys(changed).length && a.status === "published") notify(studentIds(a.class_id), "assignment.policy_changed", `Deadline or policy updated: ${a.title}`, `Reason: ${c.json.change_reason}. Penalties are recalculated automatically.`, `/assignments/${a.id}`);
+  return assignmentOut(a);
+});
+on("DELETE", "/api/assignments/:id", ([id], c) => {
+  const u = c.u(); const [a] = assignmentFor(id, u); if (requireStaff(a.class_id, u) !== "teacher") err(403, "Only the class teacher can delete assignments");
+  if (T("submissions").some((s) => s.assignment_id === id)) err(409, "This assignment has submissions and cannot be deleted. Close it instead.");
+  audit("assignment.deleted", "assignment", id, u.id, { title: a.title });
+  S.tables.assignments = T("assignments").filter((x) => x.id !== id); S.tables.rubric_criteria = T("rubric_criteria").filter((x) => x.assignment_id !== id); return { ok: true };
+});
+on("POST", "/api/assignments/:id/duplicate", ([id], c) => {
+  const u = c.u(); const [a] = assignmentFor(id, u); requireStaff(a.class_id, u);
+  const shift = num(c.json.shift_days, 7) * 86400000; const sh = (s: string | null) => (s ? iso(new Date(+D(s) + shift)) : null);
+  const b: Row = { ...a, id: uid(), created_by: u.id, created_at: iso(now()), title: c.json.title || `${a.title} (copy)`, deadline: sh(a.deadline), opens_at: sh(a.opens_at), hard_cutoff: sh(a.hard_cutoff), status: "draft" };
+  T("assignments").push(b); criteriaOf(a.id).forEach((x) => T("rubric_criteria").push({ ...x, id: uid(), assignment_id: b.id }));
+  audit("assignment.duplicated", "assignment", b.id, u.id, { from: a.id }); return assignmentOut(b);
+});
+on("POST", "/api/policy/preview", (_, c) => {
+  const u = c.u(); const b = c.json;
+  const ws = get("workspaces", u.workspace_id);
+  const p: Policy = { max_marks: num(b.max_marks), deadline: D(b.deadline), timezone: b.timezone || "Asia/Kolkata", grace_minutes: num(b.grace_minutes), penalty_rate: num(b.penalty_rate),
+    penalty_mode: b.penalty_mode || "absolute", unit: b.penalty_unit || "day", day_counting: b.day_counting || "calendar", rounding: b.rounding || "ceil", max_penalty: b.max_penalty ?? null,
+    min_marks: num(b.min_marks), hard_cutoff: D(b.hard_cutoff), holidays: new Set(ws ? T("holidays").filter((h) => h.workspace_id === ws.id).map((h) => h.day) : []), weekend_days: new Set(ws?.weekend_days ?? [6]) };
+  try { validate(p); } catch (e) { err(422, (e as Error).message); }
+  const awarded = b.awarded ?? p.max_marks;
+  const times = b.submitted_at ? [D(b.submitted_at)] : (b.offsets_minutes || [0, 10, 180, 1441, 2881, 7200, 20160]).map((m: number) => new Date(+p.deadline + m * 60000));
+  return { awarded, rows: times.map((t: Date) => { const ev = evaluate(p, t); const [f, n] = finalMarks(p, Math.min(awarded, p.max_marks), ev);
+    return { submitted_at: iso(t), status: ev.status, late_seconds: ev.late_seconds, counted_units: ev.counted_units, penalty: ev.penalty, final: f, explanation: [...ev.explanation, ...n] }; }) };
+});
+on("GET", "/api/assignments/:id/roster", ([id], c) => {
+  const u = c.u(); const [a] = assignmentFor(id, u); requireStaff(a.class_id, u); const p = policyFor(a);
+  const rows = studentsOf(a.class_id).map((s) => assessmentOut(assess(a, s, p)));
+  const counts: Row = {}; for (const r of rows) counts[r.state] = (counts[r.state] || 0) + 1;
+  return { assignment: assignmentOut(a, { class_name: get("classes", a.class_id)!.name }), rows, counts, server_time: iso(now()) };
+});
+on("POST", "/api/assignments/:id/remind", ([id], c) => {
+  const u = c.u(); const [a] = assignmentFor(id, u); requireStaff(a.class_id, u); const p = policyFor(a);
+  const pending = studentsOf(a.class_id).filter((s) => !assess(a, s, p).submission).map((s) => s.id);
+  notify(pending, "assignment.reminder", `Reminder: ${a.title} is not submitted yet`, "", `/assignments/${a.id}`);
+  audit("assignment.reminder_sent", "assignment", a.id, u.id, { count: pending.length }); return { reminded: pending.length };
+});
+on("GET", "/api/assignments/:id/comments", ([id], c) => {
+  const u = c.u(); const [a] = assignmentFor(id, u); const staff = new Set(staffIds(a.class_id));
+  return T("comments").filter((x) => x.assignment_id === id).sort((x, y) => x.created_at.localeCompare(y.created_at))
+    .map((r) => ({ id: r.id, body: r.body, created_at: r.created_at, author: get("users", r.author_id)?.name, author_id: r.author_id, is_staff: staff.has(r.author_id) }));
+});
+on("POST", "/api/assignments/:id/comments", ([id], c) => {
+  const u = c.u(); const [a, role] = assignmentFor(id, u); reqd(String(c.json.body || "").trim(), "body: Field required");
+  const r = { id: uid(), class_id: a.class_id, assignment_id: id, author_id: u.id, body: c.json.body, is_announcement: false, created_at: iso(now()) }; T("comments").push(r);
+  if (role === "student") notify(staffIds(a.class_id), "comment.new", `${u.name} asked about ${a.title}`, String(c.json.body).slice(0, 140), `/assignments/${id}`);
+  else notify(studentIds(a.class_id), "comment.new", `Teacher replied on ${a.title}`, String(c.json.body).slice(0, 140), `/assignments/${id}`);
+  return { id: r.id };
+});
+on("GET", "/api/assignments/:id/simulate", ([id], c) => {
+  const u = c.u(); const [a, role] = assignmentFor(id, u);
+  const at = c.query.get("at"); reqd(at && isDate(at), "Time must include a timezone offset");
+  const p = policyFor(a); const { ext, exemption } = role === "student" ? adjustments(a.id, u.id) : { ext: null, exemption: null };
+  const ev = evaluate(p, D(at), { extended: ext, exempt: !!exemption, exemptReason: exemption?.reason });
+  const aw = Math.min(c.query.get("awarded") !== null ? num(c.query.get("awarded")) : p.max_marks, p.max_marks);
+  const [f, n] = finalMarks(p, Math.max(0, aw), ev);
+  return { status: ev.status, accepted: ev.accepted, penalty: ev.penalty, final: f, awarded: aw, explanation: [...ev.explanation, ...n] };
+});
+
+/* --- submissions --- */
+on("POST", "/api/assignments/:id/submit", async ([id], c) => {
+  const u = c.u(); const a = get("assignments", id); if (!a || a.status === "draft") err(404, "Assignment not found");
+  if (requireMember(a!.class_id, u) !== "student") err(403, "Only students in this class can submit");
+  if (a!.status === "closed") err(403, "This assignment is closed for submissions");
+  const f = c.form?.get("file") as File | null; reqd(f, "file: Field required");
+  const data = new Uint8Array(await f!.arrayBuffer());
+  const received = now();
+  let info: ReturnType<typeof inspect>;
+  try { info = inspect(data, f!.name || "file", a!.allowed_types, Math.min(a!.max_file_mb, 8)); }
+  catch (e) { if (e instanceof Http) audit("submission.rejected_file", "assignment", a!.id, u.id, { filename: f!.name, reason: e.message }); throw e; }
+  if (["pdf", "docx", "pptx"].includes(info.ext)) {
+    const ex = await import("./extract");
+    try {
+      if (info.ext === "pdf") { const r = await ex.pdfText(data); info.text = r.text || null; info.pages = r.pages; }
+      else if (info.ext === "docx") info.text = (await ex.docxText(data)) || null;
+      else { const r = await ex.pptxText(data); info.text = r.text || null; info.pages = r.slides; }
+      info.words = info.text ? (info.text.match(/\w+/g) || []).length : 0;
+    } catch (e) {
+      const msg = e instanceof ex.Unreadable ? e.message : `The .${info.ext} file could not be read.`;
+      audit("submission.rejected_file", "assignment", a!.id, u.id, { filename: f!.name, reason: msg }); err(422, msg);
+    }
+  }
+  if (a!.opens_at && received < D(a!.opens_at)) err(403, "Submissions for this assignment have not opened yet");
+  if (gradeFor(a!.id, u.id)?.status === "released") err(409, "Your marks for this assignment are already released, so new versions are locked. Ask your teacher if you need to resubmit.");
+  const prev = subsFor(a!.id, u.id).reverse();
+  if (prev[0] && prev[0].sha256 === info.sha) return { duplicate: true, message: `This exact file is already your version ${prev[0].version}. No new version was created.`, submission: submissionOut(prev[0]) };
+  if (prev.length >= a!.max_versions) err(409, `You have reached the limit of ${a!.max_versions} versions for this assignment.`);
+  const ev = evalSub(a!, received, u.id);
+  if (!ev.accepted) { audit("submission.rejected_cutoff", "assignment", a!.id, u.id, { received_at: iso(received), sha256: info.sha }); err(403, ev.explanation[ev.explanation.length - 1]); }
+  const version = (prev[0]?.version ?? 0) + 1;
+  const s: Row = { id: uid(), assignment_id: a!.id, student_id: u.id, version, filename: safeName(f!.name), stored_path: null, size_bytes: info.size, content_type: info.content_type,
+    sha256: info.sha, received_at: iso(received), receipt_id: newReceipt(), status_at_receipt: ev.status, note: (c.form?.get("note") as string) || null,
+    page_count: info.pages, word_count: info.words, extracted_text: info.text, ai_suggestion: null };
+  s.signature = sign(s);
+  S.files[s.id] = b64.enc(data); T("submissions").push(s);
+  audit("submission.received", "submission", s.id, u.id, { assignment_id: a!.id, version, sha256: info.sha, received_at: s.received_at, receipt_id: s.receipt_id, status: ev.status, size: info.size });
+  notify([u.id], "submission.receipt", `Received: ${a!.title} (v${version})`, `Receipt ${s.receipt_id} · ${ev.status.replace("_", " ")}`, `/assignments/${a!.id}`);
+  return { duplicate: false, submission: submissionOut(s, ev), evaluation: { status: ev.status, penalty: ev.penalty, explanation: ev.explanation } };
+});
+on("GET", "/api/assignments/:id/my-submissions", ([id], c) => {
+  const u = c.u(); const [a] = assignmentFor(id, u); const p = policyFor(a);
+  return subsFor(id, u.id).reverse().map((s) => submissionOut(s, evalSub(a, D(s.received_at), u.id, p)));
+});
+function authorisedSub(id: string, u: Row) {
+  const s = get("submissions", id); if (!s) err(404, "Submission not found");
+  const a = get("assignments", s!.assignment_id)!; const role = classRole(a.class_id, u.id);
+  if (!(s!.student_id === u.id || role === "teacher" || role === "ta")) err(404, "Submission not found");
+  return [s!, a] as const;
+}
+on("GET", "/api/submissions/:id/download", ([id], c) => {
+  const u = c.u(); const [s] = authorisedSub(id, u); const data = b64.dec(S.files[s.id] || "");
+  if (sha256(data) !== s.sha256) { audit("integrity.mismatch", "submission", s.id, null); err(500, "Integrity check failed for this file. It has been reported."); }
+  audit("submission.downloaded", "submission", s.id, u.id); return file(data, s.content_type, s.filename);
+});
+on("GET", "/api/submissions/:id/receipt.pdf", ([id], c) => {
+  const u = c.u(); const [s, a] = authorisedSub(id, u); const st = get("users", s.student_id)!; const cl = get("classes", a.class_id)!;
+  const pdf = pdfDocument("Verified Submission Receipt  " + s.receipt_id, [
+    ["Student", `${st.name} (${st.email})${st.roll_number ? "  Roll " + st.roll_number : ""}`], ["Class", cl.name], ["Assignment", a.title], ["File", s.filename],
+    ["Size", `${s.size_bytes.toLocaleString()} bytes`], ["Version", String(s.version)], ["Received (server time)", fmtLocal(D(s.received_at), a.timezone)],
+    ["Received (UTC)", s.received_at], ["Status at receipt", s.status_at_receipt.replace("_", " ")], ["SHA-256", s.sha256], ["Server signature", s.signature]],
+    ["The receipt time is the moment the server finished receiving the file. It is set by the server, not the student's device.",
+      "The SHA-256 fingerprint identifies the exact file. The signature proves this receipt was issued by ACADEMIA 360.",
+      "Demo receipt: issued by the in-browser demo and verifiable only in this browser."]);
+  return file(pdf, "application/pdf", `receipt-${s.receipt_id}.pdf`);
+});
+const mask = (n: string) => n.split(" ").map((p) => p[0] + "*".repeat(Math.max(1, p.length - 1))).join(" ");
+on("GET", "/api/verify/:rid", ([rid]) => {
+  const s = T("submissions").find((x) => x.receipt_id === decodeURIComponent(rid).trim().toUpperCase());
+  if (!s) return { valid: false, message: "No receipt with this ID exists." };
+  const valid = sign(s) === s.signature; const a = get("assignments", s.assignment_id)!;
+  return { valid, receipt_id: s.receipt_id, student: mask(get("users", s.student_id)!.name), class_name: get("classes", a.class_id)!.name, assignment: a.title, version: s.version,
+    filename: s.filename, sha256: s.sha256, received_at: s.received_at, status_at_receipt: s.status_at_receipt,
+    message: valid ? "This receipt is genuine and the record is unaltered." : "Signature mismatch: this record may have been altered." };
+});
+on("POST", "/api/verify/:rid/file", async ([rid], c) => {
+  const s = T("submissions").find((x) => x.receipt_id === decodeURIComponent(rid).trim().toUpperCase()); if (!s) err(404, "No receipt with this ID exists.");
+  const f = c.form?.get("file") as File; const h = sha256(new Uint8Array(await f.arrayBuffer()));
+  return { match: h === s!.sha256, uploaded_sha256: h, receipt_sha256: s!.sha256, message: h === s!.sha256 ? "This is exactly the file that was submitted." : "This file is different from the one that was submitted." };
+});
+
+/* --- grading --- */
+function staffAssignment(id: string, u: Row) { const a = get("assignments", id); if (!a) err(404, "Assignment not found"); requireStaff(a!.class_id, u); return a!; }
+function studentIn(classId: string, sid: string) { if (classRole(classId, sid) !== "student") err(404, "Student not found in this class"); return get("users", sid)!; }
+on("GET", "/api/assignments/:id/grade/:sid", async ([id, sid], c) => {
+  const u = c.u(); const a = staffAssignment(id, u); const st = studentIn(a.class_id, sid); const p = policyFor(a); const r = assess(a, st, p);
+  const order = studentsOf(a.class_id).map((s) => s.id); const i = order.indexOf(st.id);
+  return { assignment: assignmentOut(a), student: userOut(st), assessment: assessmentOut(r),
+    versions: subsFor(id, sid).reverse().map((s) => submissionOut(s, evalSub(a, D(s.received_at), sid, p))),
+    text: r.submission?.extracted_text?.slice(0, 200000) ?? "", ai_suggestion: r.submission?.ai_suggestion ?? null, ai_configured: !!(await sampler()),
+    prev_student: i > 0 ? order[i - 1] : null, next_student: i + 1 < order.length ? order[i + 1] : null, position: i + 1, total: order.length,
+    appeals: T("appeals").filter((x) => x.assignment_id === id && x.student_id === sid).map((x) => ({ id: x.id, message: x.message, status: x.status, response: x.response, created_at: x.created_at })) };
+});
+on("PUT", "/api/assignments/:id/grade/:sid", ([id, sid], c) => {
+  const u = c.u(); const a = staffAssignment(id, u); const st = studentIn(a.class_id, sid); const b = c.json;
+  const crit = criteriaOf(id); let scores: Row = b.criteria_scores || {};
+  if (!crit.length && scores.overall && (b.awarded === null || b.awarded === undefined)) { b.awarded = num(scores.overall.score); scores = {}; }
+  let awarded: number;
+  if (crit.length) {
+    for (const [k, v] of Object.entries(scores)) { const cr = crit.find((x) => x.id === k); if (!cr) err(422, "Unknown rubric criteria in request"); if (num((v as Row).score) > cr!.max_marks) err(422, `'${cr!.title}' cannot exceed ${cr!.max_marks}`); if (num((v as Row).score) < 0) err(422, "Scores cannot be negative"); }
+    awarded = q2(Object.values(scores).reduce((s: number, v: any) => s + num(v.score), 0));
+  } else { if (b.awarded === null || b.awarded === undefined) err(422, "Enter the awarded marks"); awarded = num(b.awarded); }
+  if (awarded > a.max_marks) err(422, `Awarded marks cannot exceed ${a.max_marks}`);
+  if (b.penalty_override !== null && b.penalty_override !== undefined && !String(b.override_reason || "").trim()) err(422, "Overriding the calculated penalty requires a reason");
+  const p = policyFor(a); const r = assess(a, st, p);
+  let g = r.grade; const created = !g;
+  if (!g) { g = { id: uid(), assignment_id: id, student_id: sid, status: "draft", released_at: null, created_at: iso(now()) }; T("grades").push(g); }
+  const previous = created ? null : { awarded: String(g.awarded), penalty_override: String(g.penalty_override ?? "None"), status: g.status };
+  Object.assign(g, { submission_id: r.submission?.id ?? null, criteria_scores: Object.fromEntries(Object.entries(scores).map(([k, v]: [string, any]) => [k, { score: num(v.score), comment: v.comment || "" }])),
+    awarded, feedback: b.feedback || "", penalty_override: b.penalty_override ?? null, override_reason: b.penalty_override != null ? b.override_reason : null, graded_by: u.id, updated_at: iso(now()),
+    ai_assisted: !!g.ai_assisted || !!b.accepted_ai });
+  if (b.release && g.status !== "released") { g.status = "released"; g.released_at = iso(now()); notify([sid], "grade.released", `Marks released: ${a.title}`, "", `/assignments/${id}`); }
+  const after = assess(a, st, p);
+  audit("grade.saved", "grade", g.id, u.id, { assignment_id: id, student_id: sid, awarded: String(awarded), final: String(after.final), penalty: String(after.penalty),
+    override: String(b.penalty_override ?? "None"), override_reason: b.override_reason ?? null, previous, accepted_ai: !!b.accepted_ai, released: g.status === "released" });
+  if (!created && g.status === "released" && previous && previous.awarded !== String(awarded)) notify([sid], "grade.updated", `Marks updated: ${a.title}`, "", `/assignments/${id}`);
+  return assessmentOut(after);
+});
+on("POST", "/api/assignments/:id/release", ([id], c) => {
+  const u = c.u(); const a = staffAssignment(id, u); const only: string[] | null = c.json.student_ids || null;
+  const gs = T("grades").filter((g) => g.assignment_id === id && g.status === "draft" && (!only || only.includes(g.student_id)));
+  for (const g of gs) { g.status = "released"; g.released_at = iso(now()); }
+  notify(gs.map((g) => g.student_id), "grade.released", `Marks released: ${a.title}`, "", `/assignments/${id}`);
+  audit("grades.released", "assignment", id, u.id, { count: gs.length }); return { released: gs.length };
+});
+on("GET", "/api/ai/status", async () => ({ configured: !!(await sampler()) }));
+on("POST", "/api/assignments/:id/grade/:sid/ai-suggest", async ([id, sid], c) => {
+  const u = c.u(); const a = staffAssignment(id, u); const st = studentIn(a.class_id, sid);
+  const r = assess(a, st); const s = r.submission; if (!s) err(422, "There is no submission to analyse");
+  const sample = await sampler();
+  if (!sample) err(503, "AI marking works when this demo is opened inside Claude: it uses your own Claude account.");
+  const crit = aiCriteria(a);
+  const text: string = s!.extracted_text || "";
+  const scanned = (text.match(/\w+/g) || []).length < 40;
+  let images: Blob[] = [];
+  const bytes = b64.dec(S.files[s!.id] || "");
+  if (scanned && (s!.content_type === "application/pdf" || s!.content_type.startsWith("image/"))) {
+    const lim = await sample.limits().catch(() => null);
+    if (!lim?.images) err(503, "This file looks scanned or handwritten, and reading images isn't available in this view.");
+    const max = Math.min(lim.images.maxCount, 5);
+    images = s!.content_type === "application/pdf" ? await (await import("./extract")).pdfPageImages(bytes, max) : [new Blob([bytes], { type: s!.content_type })];
+  } else if (!text.trim()) err(422, "There is nothing readable to mark in this file type.");
+  let data: Row;
+  try {
+    data = await sample.json(aiPrompt(a, crit, text, images.length > 0), { images: images.length ? images : undefined, cache: false });
+  } catch (e: any) {
+    const code = e?.code;
+    if (code === "not_granted" || code === "sampling_disabled") err(403, "Claude access wasn't allowed for this demo, so AI marking is off. Reload the page to be asked again.");
+    if (code === "rate_limited") err(429, "Claude is busy or your usage limit was reached. Try again in a little while.");
+    if (code === "image_rejected" || code === "images_unavailable") err(422, "The scanned pages couldn't be sent to Claude.");
+    if (code === "cancelled") err(499, "Stopped.");
+    err(502, "Claude didn't return usable marks this time. Try again.");
+  }
+  const sug = aiNormalise(data!, crit, text, images.length > 0);
+  sug.generated_at = iso(now()); sug.submission_id = s!.id; sug.pages_read = images.length || null;
+  s!.ai_suggestion = sug;
+  audit("ai.suggestion_generated", "assignment", id, u.id, { student_id: sid, model: sug.model, total: sug.total });
+  return sug;
+});
+on("POST", "/api/assignments/:id/appeals", ([id], c) => {
+  const u = c.u(); const a = get("assignments", id); if (!a || requireMember(a.class_id, u) !== "student") err(404, "Assignment not found");
+  reqd(String(c.json.message || "").length >= 10, "message: String should have at least 10 characters");
+  if (gradeFor(id, u.id)?.status !== "released") err(422, "You can request re-evaluation after marks are released");
+  if (T("appeals").some((x) => x.assignment_id === id && x.student_id === u.id && x.status === "open")) err(409, "You already have an open request for this assignment");
+  const p = { id: uid(), assignment_id: id, student_id: u.id, message: c.json.message, status: "open", response: null, resolved_by: null, resolved_at: null, created_at: iso(now()) };
+  T("appeals").push(p); notify(staffIds(a!.class_id), "appeal.new", `Re-evaluation request: ${a!.title}`, `${u.name}: ${String(c.json.message).slice(0, 120)}`, `/assignments/${id}/grade/${u.id}`);
+  audit("appeal.created", "appeal", p.id, u.id, { assignment_id: id }); return { id: p.id, status: p.status };
+});
+on("GET", "/api/appeals", (_, c) => {
+  const u = c.u(); const staff = T("class_members").filter((m) => m.user_id === u.id && m.role !== "student").map((m) => m.class_id);
+  const st = c.query.get("status");
+  return T("appeals").map((p) => [p, get("assignments", p.assignment_id)!] as const).filter(([p, a]) => (staff.includes(a.class_id) || p.student_id === u.id) && (!st || p.status === st))
+    .sort(([x], [y]) => y.created_at.localeCompare(x.created_at))
+    .map(([p, a]) => ({ id: p.id, assignment_id: a.id, assignment: a.title, student: userOut(get("users", p.student_id)!), message: p.message, status: p.status, response: p.response, created_at: p.created_at, resolved_at: p.resolved_at }));
+});
+on("POST", "/api/appeals/:id/resolve", ([id], c) => {
+  const u = c.u(); const p = get("appeals", id); if (!p) err(404, "Request not found"); const a = get("assignments", p!.assignment_id)!;
+  if (!["teacher", "ta"].includes(classRole(a.class_id, u.id) || "")) err(404, "Request not found");
+  Object.assign(p!, { status: c.json.status, response: c.json.response, resolved_by: u.id, resolved_at: iso(now()) });
+  notify([p!.student_id], "appeal.resolved", `Re-evaluation ${c.json.status}: ${a.title}`, String(c.json.response).slice(0, 140), `/assignments/${a.id}`);
+  audit("appeal.resolved", "appeal", id, u.id, { assignment_id: a.id, status: c.json.status }); return { ok: true };
+});
+
+/* --- extensions --- */
+const extOut = (e: Row) => { const a = get("assignments", e.assignment_id)!; return { id: e.id, assignment_id: a.id, assignment: a.title, class_id: a.class_id, deadline: a.deadline, timezone: a.timezone,
+  student: userOut(get("users", e.student_id)!), kind: e.kind, reason: e.reason, requested_deadline: e.requested_deadline, status: e.status, granted_deadline: e.granted_deadline,
+  teacher_note: e.teacher_note, created_at: e.created_at, decided_at: e.decided_at, initiated_by_teacher: e.initiated_by_teacher }; };
+on("POST", "/api/assignments/:id/extensions", ([id], c) => {
+  const u = c.u(); const a = get("assignments", id); if (!a || requireMember(a.class_id, u) !== "student") err(404, "Assignment not found"); const b = c.json;
+  reqd(String(b.reason || "").length >= 10, "reason: String should have at least 10 characters");
+  if (b.kind !== "exemption") { reqd(b.requested_deadline, "Choose the new deadline you are requesting"); if (D(b.requested_deadline) <= D(a!.deadline)) err(422, "The requested deadline must be after the current deadline"); }
+  if (T("extensions").some((e) => e.assignment_id === id && e.student_id === u.id && e.status === "pending")) err(409, "You already have a pending request for this assignment");
+  const e = { id: uid(), assignment_id: id, student_id: u.id, kind: b.kind || "extension", reason: b.reason, requested_deadline: b.requested_deadline ? iso(D(b.requested_deadline)) : null,
+    status: "pending", granted_deadline: null, teacher_note: null, decided_by: null, decided_at: null, initiated_by_teacher: false, created_at: iso(now()) };
+  T("extensions").push(e); notify(staffIds(a!.class_id), "extension.requested", `${u.name} requested ${e.kind === "extension" ? "an extension" : "an exemption"}`, `${a!.title}: ${String(b.reason).slice(0, 120)}`, "/requests");
+  audit("extension.requested", "extension", e.id, u.id, { assignment_id: id, kind: e.kind, requested_deadline: e.requested_deadline }); return extOut(e);
+});
+on("POST", "/api/assignments/:id/extensions/grant", ([id], c) => {
+  const u = c.u(); const a = staffAssignment(id, u); const b = c.json; const st = studentIn(a.class_id, b.student_id);
+  reqd(String(b.reason || "").length >= 3, "reason: String should have at least 3 characters");
+  if (b.kind !== "exemption" && (!b.deadline || D(b.deadline) <= D(a.deadline))) err(422, "An extension needs a new deadline after the current one");
+  const before = assess(a, st);
+  const e = { id: uid(), assignment_id: id, student_id: st.id, kind: b.kind || "extension", reason: b.reason, requested_deadline: b.deadline ? iso(D(b.deadline)) : null, status: "approved",
+    granted_deadline: b.deadline ? iso(D(b.deadline)) : null, teacher_note: null, decided_by: u.id, decided_at: iso(now()), initiated_by_teacher: true, created_at: iso(now()) };
+  T("extensions").push(e); const after = assess(a, st);
+  audit("extension.granted", "extension", e.id, u.id, { assignment_id: id, student_id: st.id, kind: e.kind, deadline: e.granted_deadline, penalty_before: String(before.penalty), penalty_after: String(after.penalty) });
+  notify([st.id], "extension.decided", `${e.kind === "extension" ? "Extension" : "Exemption"} granted: ${a.title}`, String(b.reason).slice(0, 140), `/assignments/${id}`); return extOut(e);
+});
+on("GET", "/api/extensions", (_, c) => {
+  const u = c.u(); const staff = T("class_members").filter((m) => m.user_id === u.id && m.role !== "student").map((m) => m.class_id); const st = c.query.get("status");
+  return T("extensions").filter((e) => (staff.length ? staff.includes(get("assignments", e.assignment_id)!.class_id) : e.student_id === u.id) && (!st || e.status === st))
+    .sort((x, y) => y.created_at.localeCompare(x.created_at)).map(extOut);
+});
+on("POST", "/api/extensions/:id/decide", ([id], c) => {
+  const u = c.u(); const e = get("extensions", id); if (!e) err(404, "Request not found"); const a = get("assignments", e!.assignment_id)!;
+  if (!["teacher", "ta"].includes(classRole(a.class_id, u.id) || "")) err(404, "Request not found");
+  if (e!.status !== "pending") err(409, `This request was already ${e!.status}`);
+  const st = get("users", e!.student_id)!; const before = assess(a, st); const b = c.json;
+  if (b.approve) {
+    if (e!.kind === "extension") { const g = b.granted_deadline || e!.requested_deadline; if (!g || D(g) <= D(a.deadline)) err(422, "The granted deadline must be after the original deadline"); e!.granted_deadline = iso(D(g)); }
+    e!.status = "approved";
+  } else { if (!b.note) err(422, "Give the student a short reason when declining"); e!.status = "rejected"; }
+  Object.assign(e!, { teacher_note: b.note || null, decided_by: u.id, decided_at: iso(now()) }); const after = assess(a, st);
+  audit(`extension.${e!.status}`, "extension", e!.id, u.id, { assignment_id: a.id, student_id: e!.student_id, granted_deadline: e!.granted_deadline, note: b.note ?? null, penalty_before: String(before.penalty), penalty_after: String(after.penalty) });
+  notify([e!.student_id], "extension.decided", `Request ${e!.status}: ${a.title}`, e!.status === "approved" ? `New deadline applies; penalty is now ${after.penalty}.` : b.note || "", `/assignments/${a.id}`);
+  return extOut(e!);
+});
+
+/* --- reports --- */
+const localStr = (s: string | null, tz: string) => (s ? new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(D(s)).replace(",", "") : "");
+const HEAD = ["Roll", "Name", "Email", "State", "Received (local)", "Graded version", "Versions", "Timing", "Hours late", "Late units", "Awarded", "Penalty", "Final", "Override reason", "Receipt ID", "SHA-256", "Feedback"];
+function reportRows(a: Row) { const p = policyFor(a); return studentsOf(a.class_id).map((s) => assess(a, s, p)); }
+const rowOf = (a: Row, r: Assessment) => { const s = r.submission, ev = r.evaluation;
+  return [r.student.roll_number || "", r.student.name, r.student.email, r.state, s ? localStr(s.received_at, a.timezone) : "", s ? s.version : "", r.versions, ev ? ev.status : "",
+    ev ? Math.round((ev.late_seconds / 3600) * 100) / 100 : "", ev ? ev.counted_units : "", r.grade ? r.grade.awarded : "", ev ? r.penalty : "", r.final ?? "",
+    r.grade?.override_reason || "", s ? s.receipt_id : "", s ? s.sha256 : "", r.grade?.feedback || ""]; };
+on("GET", "/api/assignments/:id/report.xlsx", ([id], c) => {
+  const u = c.u(); const a = staffAssignment(id, u); const cl = get("classes", a.class_id)!; const rows = reportRows(a);
+  const sub = rows.filter((r) => r.submission); const late = sub.filter((r) => r.evaluation!.status === "late"); const fin = rows.filter((r) => r.final !== null).map((r) => r.final!);
+  const crit = criteriaOf(id);
+  const sheets = [
+    { name: "Summary", header: false, rows: [["ACADEMIA 360 · Class Closure Report"], [], ["Class", cl.name], ["Assignment", a.title], ["Maximum marks", a.max_marks], ["Deadline", `${localStr(a.deadline, a.timezone)} (${a.timezone})`],
+      ["Students", rows.length], ["Submitted", sub.length], ["On time / within grace", sub.length - late.length], ["Late", late.length], ["Missing", rows.filter((r) => r.state === "missing").length],
+      ["Graded", fin.length], ["Average final", fin.length ? q2(fin.reduce((s, x) => s + x, 0) / fin.length) : ""], ["Highest", fin.length ? Math.max(...fin) : ""], ["Lowest", fin.length ? Math.min(...fin) : ""]] },
+    { name: "Marks & penalties", rows: [HEAD, ...rows.map((r) => rowOf(a, r))] },
+    { name: "Missing", rows: [["Roll", "Name", "Email"], ...rows.filter((r) => r.state === "missing").map((r) => [r.student.roll_number || "", r.student.name, r.student.email])] },
+    { name: "Late", rows: [["Roll", "Name", "Received (local)", "Hours late", "Penalty"], ...late.map((r) => [r.student.roll_number || "", r.student.name, localStr(r.submission!.received_at, a.timezone), Math.round((r.evaluation!.late_seconds / 3600) * 100) / 100, r.penalty])] },
+    ...(crit.length ? [{ name: "Rubric breakdown", rows: [["Roll", "Name", ...crit.map((x) => `${x.title} (/${x.max_marks})`), "Feedback"], ...rows.filter((r) => r.grade).map((r) => [r.student.roll_number || "", r.student.name, ...crit.map((x) => r.grade!.criteria_scores?.[x.id]?.score ?? ""), r.grade!.feedback])] }] : []),
+  ];
+  audit("report.exported", "assignment", id, u.id, { format: "xlsx" });
+  return file(xlsxWorkbook(sheets as any), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", safeName(`${cl.name} - ${a.title} - closure.xlsx`));
+});
+on("GET", "/api/assignments/:id/report.csv", ([id], c) => {
+  const u = c.u(); const a = staffAssignment(id, u); const cl = get("classes", a.class_id)!;
+  const esc = (v: any) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const csv = [HEAD, ...reportRows(a).map((r) => rowOf(a, r))].map((r) => r.map(esc).join(",")).join("\r\n");
+  return file("﻿" + csv, "text/csv", safeName(`${cl.name} - ${a.title}.csv`));
+});
+on("GET", "/api/assignments/:id/submissions.zip", ([id], c) => {
+  const u = c.u(); const a = staffAssignment(id, u); const files: { name: string; data: Uint8Array }[] = []; const man = ["roll,name,version,filename,sha256,received_utc,receipt_id"];
+  for (const r of reportRows(a)) { const s = r.submission; if (!s || !S.files[s.id]) continue;
+    const label = safeName(`${r.student.roll_number || ""} ${r.student.name}`.trim()); files.push({ name: `${label}/v${s.version}_${s.filename}`, data: b64.dec(S.files[s.id]) });
+    man.push(`${r.student.roll_number || ""},${r.student.name},${s.version},${s.filename},${s.sha256},${s.received_at},${s.receipt_id}`); }
+  files.push({ name: "MANIFEST.csv", data: new TextEncoder().encode(man.join("\n")) });
+  audit("report.exported", "assignment", id, u.id, { format: "zip" }); return file(zipFiles(files), "application/zip", safeName(`${a.title} submissions.zip`));
+});
+on("GET", "/api/assignments/:id/similarity", ([id], c) => {
+  const u = c.u(); const a = staffAssignment(id, u); const rows = reportRows(a).filter((r) => r.submission);
+  const items = rows.map((r) => ({ student_id: r.student.id, name: r.student.name, sha256: r.submission!.sha256, text: r.submission!.extracted_text || "" }));
+  const th = Math.max(0.05, Math.min(num(c.query.get("threshold"), 0.45), 1));
+  return { threshold: th, analysed: items.length, pairs: similarity(items, th), no_text: items.filter((i) => !i.text.trim()).map((i) => i.name),
+    disclaimer: "Similarity is a signal for human review, not proof of misconduct. Shared templates, starter code and quoted questions also produce overlap. Give students a chance to explain." };
+});
+
+/* --- misc --- */
+on("GET", "/api/notifications", (_, c) => {
+  const u = c.u(); const rows = T("notifications").filter((n) => n.user_id === u.id).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 60);
+  return { unread: rows.filter((n) => !n.read).length, items: rows.map((n) => ({ id: n.id, kind: n.kind, title: n.title, body: n.body, link: n.link, read: n.read, created_at: n.created_at })) };
+});
+on("POST", "/api/notifications/read-all", (_, c) => { const u = c.u(); T("notifications").forEach((n) => { if (n.user_id === u.id) n.read = true; }); return { ok: true }; });
+on("POST", "/api/notifications/:id/read", ([id], c) => { const u = c.u(); const n = get("notifications", id); if (n && n.user_id === u.id) n.read = true; return { ok: true }; });
+on("POST", "/api/copilot", (_, c) => copilot(c.u(), String(c.json.question || "")));
+on("GET", "/api/dashboard", (_, c) => {
+  const u = c.u(); const t = now(); const mem = T("class_members").filter((m) => m.user_id === u.id);
+  const sc = mem.filter((m) => m.role === "student").map((m) => m.class_id), tc = mem.filter((m) => m.role !== "student").map((m) => m.class_id);
+  const out: Row = { server_time: iso(t) };
+  if (sc.length) {
+    const items = T("assignments").filter((a) => sc.includes(a.class_id) && a.status !== "draft").map((a) => {
+      const r = assess(a, u); const cl = get("classes", a.class_id)!; const rel = r.grade?.status === "released";
+      return { assignment: { id: a.id, title: a.title, deadline: a.deadline, max_marks: a.max_marks, class_name: cl.name, class_color: cl.color, timezone: a.timezone, grace_minutes: a.grace_minutes },
+        state: rel || r.state !== "graded" ? r.state : r.evaluation?.status === "late" ? "late" : "submitted", effective_deadline: iso(r.effective_deadline), penalty: r.penalty,
+        final: rel ? r.final : null, received_at: r.submission?.received_at ?? null };
+    });
+    const due = items.filter((i) => D(i.effective_deadline) <= t || i.received_at); const sub = due.filter((i) => i.received_at); const gr = items.filter((i) => i.final !== null);
+    out.student = { upcoming: items.filter((i) => i.state === "pending" || i.state === "not_open").sort((x, y) => x.effective_deadline.localeCompare(y.effective_deadline)),
+      overdue: items.filter((i) => i.state === "missing"), recent: items.filter((i) => i.received_at).sort((x, y) => y.received_at!.localeCompare(x.received_at!)).slice(0, 6),
+      graded: gr.sort((x, y) => x.assignment.deadline.localeCompare(y.assignment.deadline)),
+      stats: { completion_pct: due.length ? Math.round((sub.length / due.length) * 100) : null, on_time_pct: sub.length ? Math.round((sub.filter((i) => i.state !== "late").length / sub.length) * 100) : null,
+        avg_pct: gr.length ? Math.round((gr.reduce((s, i) => s + i.final! / i.assignment.max_marks, 0) / gr.length) * 1000) / 10 : null,
+        total_penalty: q2(items.reduce((s, i) => s + i.penalty, 0)), pending: items.filter((i) => i.state === "pending").length } };
+  }
+  if (tc.length) {
+    const as = T("assignments").filter((a) => tc.includes(a.class_id)).sort((x, y) => x.deadline.localeCompare(y.deadline)); let toGrade = 0;
+    const rows = as.map((a) => { const p = policyFor(a); const st = studentsOf(a.class_id).map((s) => assess(a, s, p)); const ug = st.filter((r) => r.submission && !r.grade).length; toGrade += ug; const cl = get("classes", a.class_id)!;
+      return { ...assignmentOut(a), class_name: cl.name, class_color: cl.color, stats: { students: st.length, submitted: st.filter((r) => r.submission).length, late: st.filter((r) => r.evaluation?.status === "late").length,
+        missing: st.filter((r) => r.state === "missing").length, to_grade: ug, released: st.filter((r) => r.grade?.status === "released").length } }; });
+    const pend = T("extensions").filter((e) => e.status === "pending" && tc.includes(get("assignments", e.assignment_id)!.class_id)).length + T("appeals").filter((p) => p.status === "open" && tc.includes(get("assignments", p.assignment_id)!.class_id)).length;
+    const recent = T("submissions").filter((s) => tc.includes(get("assignments", s.assignment_id)!.class_id)).sort((x, y) => y.received_at.localeCompare(x.received_at)).slice(0, 8);
+    out.teacher = { active: rows.filter((r) => D(r.deadline) > t && r.status === "published"), needs_attention: rows.filter((r) => r.stats.to_grade || (D(r.deadline) <= t && r.stats.released < r.stats.submitted)).slice(-8),
+      drafts: rows.filter((r) => r.status === "draft"),
+      stats: { classes: tc.length, assignments: as.length, to_grade: toGrade, pending_requests: pend, students: new Set(T("class_members").filter((m) => tc.includes(m.class_id) && m.role === "student").map((m) => m.user_id)).size },
+      activity: recent.map((s) => ({ student: get("users", s.student_id)!.name, assignment: get("assignments", s.assignment_id)!.title, assignment_id: s.assignment_id, received_at: s.received_at, version: s.version, status: s.status_at_receipt })) };
+  }
+  return out;
+});
+on("GET", "/api/audit", (_, c) => {
+  const u = c.u(); const staff = T("class_members").filter((m) => m.user_id === u.id && m.role !== "student").map((m) => m.class_id); if (!staff.length) err(403, "Staff only");
+  const aids = T("assignments").filter((a) => staff.includes(a.class_id)).map((a) => a.id); const sids = T("submissions").filter((s) => aids.includes(s.assignment_id)).map((s) => s.id);
+  const scope = new Set([...staff, ...aids, ...sids]); const eid = c.query.get("entity_id"); const limit = Math.min(num(c.query.get("limit"), 100), 500);
+  if (eid && !scope.has(eid)) err(404, "Not found");
+  const rows = [...T("audit_log")].sort((a, b) => b.seq - a.seq).filter((e) => { const l = e.data?.assignment_id; return eid ? e.entity_id === eid || l === eid : scope.has(e.entity_id) || scope.has(l); }).slice(0, limit);
+  return rows.map((e) => ({ seq: e.seq, at: e.at, action: e.action, entity: e.entity, entity_id: e.entity_id, actor: get("users", e.actor_id)?.name ?? "system", data: e.data, hash: e.hash }));
+});
+on("GET", "/api/audit/verify", (_, c) => { c.u(); return verifyChain(); });
+const wsOut = (ws: Row) => ({ id: ws.id, name: ws.name, timezone: ws.timezone, weekend_days: ws.weekend_days, holidays: T("holidays").filter((h) => h.workspace_id === ws.id).sort((a, b) => a.day.localeCompare(b.day)).map((h) => ({ id: h.id, day: h.day, name: h.name })) });
+const myWs = (u: Row) => { if (u.role === "student") err(403, "Teachers only"); return get("workspaces", u.workspace_id)!; };
+on("GET", "/api/workspace", (_, c) => wsOut(myWs(c.u())));
+on("PATCH", "/api/workspace", (_, c) => { const u = c.u(); const ws = myWs(u); for (const k of ["name", "timezone", "weekend_days"]) if (c.json[k] !== undefined && c.json[k] !== null) ws[k] = c.json[k];
+  audit("workspace.updated", "workspace", ws.id, u.id, c.json, ws.id); return wsOut(ws); });
+on("POST", "/api/workspace/holidays", (_, c) => { const u = c.u(); const ws = myWs(u); reqd(/^\d{4}-\d{2}-\d{2}$/.test(c.json.day || ""), "day: invalid date");
+  if (T("holidays").some((h) => h.workspace_id === ws.id && h.day === c.json.day)) err(409, "That date is already a holiday");
+  const h = { id: uid(), workspace_id: ws.id, day: c.json.day, name: c.json.name }; T("holidays").push(h); audit("holiday.added", "workspace", ws.id, u.id, { day: h.day, name: h.name }, ws.id); return { id: h.id }; });
+on("DELETE", "/api/workspace/holidays/:id", ([id], c) => { const u = c.u(); const h = get("holidays", id); if (!h || h.workspace_id !== u.workspace_id) err(404, "Holiday not found");
+  audit("holiday.removed", "workspace", h!.workspace_id, u.id, { day: h!.day }); S.tables.holidays = T("holidays").filter((x) => x !== h); return { ok: true }; });
+on("GET", "/api/health", () => ({ status: "ok", server_time: iso(now()), demo: true }));
+
+/* ---------------- fetch interception ---------------- */
+export async function demoFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  if (!S) load();
+  const url = new URL(input, location.origin);
+  const method = (init.method || "GET").toUpperCase();
+  const headers = new Headers(init.headers);
+  let json: Row = {}; let form: FormData | null = null;
+  if (init.body instanceof FormData) form = init.body;
+  else if (typeof init.body === "string" && init.body) { try { json = JSON.parse(init.body); } catch { json = {}; } }
+  await new Promise((r) => setTimeout(r, 60)); // feel like a network
+  for (const [m, re, h] of routes) {
+    const match = m === method && url.pathname.match(re);
+    if (!match) continue;
+    let cached: Row | null = null;
+    const ctx: Ctx = { u: () => (cached ??= currentUser(headers)), json, form, query: url.searchParams, headers };
+    try {
+      const out = await h(match.slice(1).map(decodeURIComponent), ctx);
+      if (method !== "GET" || url.pathname.endsWith("download") || url.pathname.includes("report") || url.pathname.endsWith(".zip")) persist();
+      if (out && (out as Res).blob) return new Response((out as Res).blob, { status: 200, headers: { "content-type": (out as Res).blob!.type, "content-disposition": `attachment; filename="${(out as Res).filename}"` } });
+      return new Response(JSON.stringify(out ?? null), { status: 200, headers: { "content-type": "application/json" } });
+    } catch (e) {
+      if (e instanceof Http) { if (method !== "GET") persist(); return new Response(JSON.stringify({ detail: e.message }), { status: e.status, headers: { "content-type": "application/json" } }); }
+      console.error("demo server error", e);
+      return new Response(JSON.stringify({ detail: "Something went wrong in the demo server." }), { status: 500, headers: { "content-type": "application/json" } });
+    }
+  }
+  return new Response(JSON.stringify({ detail: "Not found" }), { status: 404, headers: { "content-type": "application/json" } });
+}
+
+export function installDemo() {
+  // The artifact frame ignores confirm(); in the demo, confirmations proceed.
+  try { window.confirm = () => true; } catch { /* ignore */ }
+  const real = window.fetch.bind(window);
+  window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const full = u.startsWith("http") ? (() => { const x = new URL(u); return x.origin === location.origin ? x.pathname + x.search : u; })() : u;
+    return full.startsWith("/api/") ? demoFetch(full, init) : real(input as any, init);
+  };
+}

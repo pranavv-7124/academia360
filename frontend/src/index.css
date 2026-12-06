@@ -1,0 +1,95 @@
+@import "tailwindcss";
+@import "@fontsource-variable/schibsted-grotesk";
+@import "@fontsource-variable/jetbrains-mono";
+
+@theme {
+  --font-sans: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+
+  /* Fountain-pen ink */
+  --color-ink-50: #f2f4fc;
+  --color-ink-100: #e2e7f8;
+  --color-ink-200: #c6cff1;
+  --color-ink-300: #9caee6;
+  --color-ink-400: #6c84d6;
+  --color-ink-500: #4560c6;
+  --color-ink-600: #2639a8;
+  --color-ink-700: #213091;
+  --color-ink-800: #1f2b74;
+  --color-ink-900: #1b2236;
+
+  /* Marigold: reserved for deadlines */
+  --color-marigold-100: #fdf1d3;
+  --color-marigold-400: #f0b93c;
+  --color-marigold-500: #e8a317;
+  --color-marigold-700: #9a6408;
+
+  /* Paper and slate */
+  --color-surface: #ffffff;
+  --color-paper: #f5f6f8;
+  --color-line: #e3e6ec;
+  --color-slate-ink: #1b2236;
+  --color-muted: #5d6578;
+
+  /* States */
+  --color-ontime: #0f766e;
+  --color-ontime-soft: #e3f4f1;
+  --color-late: #b45309;
+  --color-late-soft: #fdf0e1;
+  --color-missing: #b42318;
+  --color-missing-soft: #fde8e6;
+}
+
+/* ---------- Themes (attribute is our own; the Claude viewer uses data-theme) ---------- */
+:root { color-scheme: light; }
+:root[data-a360-theme="midnight"] {
+  color-scheme: dark;
+  --color-paper: #0b1020; --color-surface: #121933; --color-line: #232c4d; --color-slate-ink: #e7ebf7; --color-muted: #93a0c3;
+  --color-ink-50: #17204a; --color-ink-100: #1d2a5c; --color-ink-200: #c6cff1; --color-ink-300: #9caee6; --color-ink-400: #7d93ea;
+  --color-ink-500: #6a84f5; --color-ink-600: #4f6bff; --color-ink-700: #b8c6ff; --color-ink-800: #d5deff; --color-ink-900: #070b18;
+  --color-marigold-100: #3a2c0c; --color-marigold-400: #f6c453; --color-marigold-500: #f0b93c; --color-marigold-700: #f6c453;
+  --color-ontime: #34d3b5; --color-ontime-soft: #0f2e2c; --color-late: #f5b14c; --color-late-soft: #33260f;
+  --color-missing: #ff7a6e; --color-missing-soft: #3a1715;
+}
+:root[data-a360-theme="aurora"] {
+  color-scheme: dark;
+  --color-paper: #0d0b17; --color-surface: #16132a; --color-line: #2a2545; --color-slate-ink: #ece9fb; --color-muted: #a29cc4;
+  --color-ink-50: #211b3f; --color-ink-100: #2a2252; --color-ink-200: #d4ccff; --color-ink-300: #b3a6f5; --color-ink-400: #9b87f5;
+  --color-ink-500: #8b6cff; --color-ink-600: #7c5cff; --color-ink-700: #cfc4ff; --color-ink-800: #e2dcff; --color-ink-900: #08060f;
+  --color-marigold-100: #0d2a33; --color-marigold-400: #5ee6f7; --color-marigold-500: #22d3ee; --color-marigold-700: #67e8f9;
+  --color-ontime: #3ddc97; --color-ontime-soft: #0f2a22; --color-late: #f7b955; --color-late-soft: #33260f;
+  --color-missing: #ff7b8a; --color-missing-soft: #3b1520;
+}
+:root[data-a360-theme="graphite"] {
+  color-scheme: dark;
+  --color-paper: #101113; --color-surface: #18191c; --color-line: #2a2c31; --color-slate-ink: #ececee; --color-muted: #9a9ca3;
+  --color-ink-50: #1c2530; --color-ink-100: #213040; --color-ink-200: #cfd8e3; --color-ink-300: #a7b6c6; --color-ink-400: #6fc3f2;
+  --color-ink-500: #0ea5e9; --color-ink-600: #0284c7; --color-ink-700: #a5dcfa; --color-ink-800: #cdeafc; --color-ink-900: #0a0b0c;
+  --color-marigold-100: #33270c; --color-marigold-400: #fbbf24; --color-marigold-500: #f59e0b; --color-marigold-700: #fcd34d;
+  --color-ontime: #4ade80; --color-ontime-soft: #10261a; --color-late: #fbbf24; --color-late-soft: #30250c;
+  --color-missing: #f87171; --color-missing-soft: #361818;
+}
+:root[data-a360-theme] body { transition: background-color .25s ease, color .25s ease; }
+
+html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+body { @apply bg-paper text-slate-ink font-sans; }
+
+:focus-visible { outline: 2px solid var(--color-ink-500); outline-offset: 2px; border-radius: 6px; }
+
+/* Tabular figures in this face widen "." and ",", so numbers stay proportional. */
+.num { font-variant-numeric: lining-nums; }
+
+/* Perforated edge for receipts */
+.perforated {
+  --hole: 7px;
+  mask:
+    radial-gradient(circle var(--hole) at 0 50%, #0000 98%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle var(--hole) at 100% 50%, #0000 98%, #000) right / 51% 100% no-repeat;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+/* thin scrollbars */
+* { scrollbar-width: thin; scrollbar-color: #c9ceda transparent; }

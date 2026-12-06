@@ -1,0 +1,276 @@
+"""Create a realistic demo dataset by driving the real API.
+
+Usage (from backend/):  python seed_demo.py
+Logins (password for all: demo1234):
+  teacher  meera@demo.edu
+  student  arjun@demo.edu   (plus 11 more students)
+"""
+import io
+import random
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+from reportlab.pdfgen import canvas  # noqa: E402
+
+from app.core import clock  # noqa: E402
+from app.core.config import get_settings  # noqa: E402
+from app.main import app  # noqa: E402
+
+random.seed(7)
+PW = "demo1234"
+NOW = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+
+STUDENTS = [("Arjun Rao", "arjun"), ("Diya Shah", "diya"), ("Kabir Jain", "kabir"), ("Ananya Iyer", "ananya"),
+            ("Rohan Mehta", "rohan"), ("Sara Khan", "sara"), ("Vikram Nair", "vikram"), ("Ishita Gupta", "ishita"),
+            ("Aditya Kulkarni", "aditya"), ("Neha Reddy", "neha"), ("Farhan Ali", "farhan"), ("Meghna Das", "meghna")]
+
+ER_TEXT = ("The library system has entities Book, Member, Loan and Author. A Member can borrow many Books through Loan, "
+           "which stores issue date, due date and return date. Book has ISBN as primary key, title, edition and copies. "
+           "Author to Book is many to many resolved by BookAuthor. Cardinality constraints ensure a loan references exactly one "
+           "member and one book copy. Weak entity Fine depends on Loan and records amount and paid status. ")
+NORMAL_TEXT = ("Normalisation removes redundancy. The given relation violates 2NF because course name depends only on course id, "
+               "a part of the composite key. Decomposing into Enrolment(student_id, course_id, grade) and Course(course_id, "
+               "course_name, credits) achieves 3NF. Functional dependencies were preserved and the decomposition is lossless "
+               "because the common attribute course_id is a key of Course. BCNF also holds since every determinant is a key. ")
+SQL_TEXT = ("SELECT d.name, COUNT(e.id) AS staff FROM department d LEFT JOIN employee e ON e.dept_id = d.id GROUP BY d.name "
+            "HAVING COUNT(e.id) > 5 ORDER BY staff DESC; -- departments with more than five employees\n"
+            "SELECT name FROM employee WHERE salary > (SELECT AVG(salary) FROM employee);\n")
+OS_TEXT = ("Round robin scheduling with quantum 4 gives average waiting time 5.75 ms for the given processes, compared with "
+           "8.25 ms under FCFS. Shortest job first minimises waiting time but risks starvation. Context switch overhead grows as "
+           "the quantum shrinks, so the quantum should be larger than most CPU bursts. Gantt charts are attached for each policy. ")
+
+
+SQL_VARIANTS = [
+    "SELECT dept.name, COUNT(*) total FROM employee JOIN dept ON dept.id = employee.dept_id GROUP BY dept.name HAVING COUNT(*) > 5;",
+    "SELECT d.dname AS department, COUNT(e.eid) AS headcount FROM departments d INNER JOIN employees e USING (dept_id) GROUP BY d.dname HAVING headcount > 5 ORDER BY headcount DESC;",
+    "WITH avg_sal AS (SELECT AVG(salary) a FROM employee) SELECT name FROM employee, avg_sal WHERE salary > a;",
+    "SELECT e.name FROM employee e WHERE e.salary > ALL (SELECT AVG(salary) FROM employee GROUP BY dept_id);",
+    "SELECT name, salary, RANK() OVER (PARTITION BY dept_id ORDER BY salary DESC) r FROM employee;",
+    "SELECT p.title, COUNT(w.emp_id) FROM project p LEFT JOIN works_on w ON w.proj_id = p.id GROUP BY p.title;",
+    "SELECT name FROM employee WHERE manager_id IS NULL; SELECT COUNT(DISTINCT dept_id) FROM employee;",
+]
+
+
+def vary_sql(i: int) -> str:
+    r = random.Random(i)
+    return "\n".join(r.sample(SQL_VARIANTS, 4)) + f"\n-- query {i}: answers for questions 1-8, see comments\n"
+
+
+def pdf(text: str, title: str) -> bytes:
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.setFont("Helvetica-Bold", 14)
+    c.drawString(50, 800, title)
+    c.setFont("Helvetica", 10)
+    y = 776
+    words = text.split()
+    line = ""
+    for w in words:
+        if len(line) + len(w) > 95:
+            c.drawString(50, y, line)
+            y -= 14
+            line = ""
+            if y < 60:
+                c.showPage()
+                c.setFont("Helvetica", 10)
+                y = 800
+        line += w + " "
+    c.drawString(50, y, line)
+    c.save()
+    return buf.getvalue()
+
+
+def vary(text: str, i: int) -> str:
+    sentences = [s for s in text.split(". ") if s]
+    random.Random(i).shuffle(sentences)
+    extra = ["In my design I also considered reservations.", "I added an index on due date for overdue queries.",
+             "Edge cases include lost books and renewals.", "A trigger updates available copies.",
+             "Members are limited to five active loans.", "Archived loans move to a history table."]
+    return ". ".join(sentences[: max(3, len(sentences) - i % 3)]) + ". " + " ".join(random.Random(i).sample(extra, 3))
+
+
+def main():
+    db_path = get_settings().database_url
+    print("Database:", db_path)
+    with TestClient(app) as c:
+        def post(url, token=None, **kw):
+            r = c.post(url, headers={"Authorization": f"Bearer {token}"} if token else {}, **kw)
+            if r.status_code >= 400:
+                raise SystemExit(f"{url} -> {r.status_code} {r.text}")
+            return r.json()
+
+        def put(url, token, **kw):
+            r = c.put(url, headers={"Authorization": f"Bearer {token}"}, **kw)
+            if r.status_code >= 400:
+                raise SystemExit(f"{url} -> {r.status_code} {r.text}")
+            return r.json()
+
+        if c.post("/api/auth/login", json={"email": "meera@demo.edu", "password": PW}).status_code == 200:
+            print("Demo data already present. Delete academia360.db and storage/ to re-seed.")
+            return
+
+        clock.freeze(NOW - timedelta(days=40))
+        t = post("/api/auth/register", json={"name": "Dr. Meera Iyer", "email": "meera@demo.edu", "password": PW,
+                                             "role": "teacher", "institution": "RV College of Engineering"})
+        T = t["token"]
+        studs = []
+        for i, (name, handle) in enumerate(STUDENTS):
+            s = post("/api/auth/register", json={"name": name, "email": f"{handle}@demo.edu", "password": PW,
+                                                 "role": "student", "roll_number": f"1RV22CS{i + 1:03d}"})
+            studs.append(s)
+        post("/api/auth/register", json={"name": "Prof. Ravi Kumar", "email": "ravi@demo.edu", "password": PW, "role": "teacher"})
+
+        dbms = post("/api/classes", T, json={"name": "Database Management Systems", "subject_code": "CS501", "section": "A",
+                                             "term": "Odd Sem 2026", "color": "indigo",
+                                             "description": "Relational model, SQL, normalisation, transactions."})
+        os_ = post("/api/classes", T, json={"name": "Operating Systems", "subject_code": "CS502", "section": "B",
+                                            "term": "Odd Sem 2026", "color": "emerald"})
+        for s in studs:
+            post("/api/classes/join", s["token"], json={"code": dbms["join_code"]})
+        for s in studs[:8]:
+            post("/api/classes/join", s["token"], json={"code": os_["join_code"]})
+        post("/api/workspace/holidays", T, json={"day": (NOW - timedelta(days=12)).date().isoformat(), "name": "Diwali"})
+        post("/api/workspace/holidays", T, json={"day": "2026-12-25", "name": "Christmas"})
+
+        rubric = lambda *parts: [{"title": p[0], "description": p[1], "max_marks": p[2]} for p in parts]
+
+        def make(cls, title, days_from_now, desc, crit, max_marks=20, **policy):
+            body = {"title": title, "description": desc, "max_marks": max_marks,
+                    "deadline": (NOW + timedelta(days=days_from_now)).replace(hour=18, minute=29).isoformat(),
+                    "timezone": "Asia/Kolkata", "grace_minutes": 15, "penalty_rate": 1, "max_penalty": 10, "min_marks": 0,
+                    "allowed_types": ["pdf", "docx", "txt", "sql", "zip", "py"], "criteria": crit}
+            body.update(policy)
+            return post(f"/api/classes/{cls['id']}/assignments", T, json=body)
+
+        a1 = make(dbms, "ER Diagram: Library System", -30, "Design a complete ER diagram for a college library. Include "
+                  "entities, attributes, keys, relationships with cardinality, and at least one weak entity. Submit a PDF.",
+                  rubric(("Concept understanding", "Correct entities, keys and relationships", 5),
+                         ("Technical accuracy", "Cardinalities and participation are right", 5),
+                         ("Completeness", "Weak entity, many-to-many resolved", 5),
+                         ("Presentation", "Readable diagram and explanation", 5)))
+        a2 = make(dbms, "Normalisation Worksheet", -14, "Normalise the given relations to 3NF and BCNF. Show functional "
+                  "dependencies and prove the decomposition is lossless.",
+                  rubric(("Functional dependencies", "", 6), ("Decomposition", "", 8), ("Justification", "", 6)),
+                  day_counting="working")
+        a3 = make(dbms, "SQL Lab 3: Joins and Aggregates", -3, "Write SQL queries for the 8 questions in the lab sheet. "
+                  "Upload a single .sql file.", rubric(("Correctness", "", 12), ("Query quality", "", 5), ("Comments", "", 3)),
+                  allowed_types=["sql", "txt"], penalty_unit="hour", penalty_rate=0.5, max_penalty=6, kind="code",
+                  hard_cutoff=(NOW + timedelta(days=4)).replace(hour=18, minute=29).isoformat())
+        a4 = make(dbms, "Mini Project Proposal", 5, "Submit a 2-page proposal for your DBMS mini project: problem, scope, "
+                  "ER sketch and tech stack.", rubric(("Problem clarity", "", 4), ("Scope", "", 3), ("Design", "", 3)), max_marks=10)
+        a5 = make(dbms, "Transactions Case Study", 12, "Analyse the given schedules for conflict serializability.",
+                  [], max_marks=15, status="draft")
+        b1 = make(os_, "CPU Scheduling Analysis", -10, "Compare FCFS, SJF and Round Robin for the given process table. "
+                  "Include Gantt charts and waiting times.", rubric(("Calculations", "", 10), ("Analysis", "", 6), ("Charts", "", 4)))
+        b2 = make(os_, "Deadlock Detection Program", 9, "Implement the Banker's algorithm in Python.", [], max_marks=25,
+                  allowed_types=["py", "zip"], kind="code")
+
+        def submit(s, a, at, name, data):
+            clock.freeze(at)
+            r = c.post(f"/api/assignments/{a['id']}/submit", headers={"Authorization": f"Bearer {s['token']}"},
+                       files={"file": (name, data)})
+            if r.status_code >= 400:
+                print("submit failed", s["user"]["name"], a["title"], r.text)
+            return r.json() if r.status_code < 400 else None
+
+        def dl(a):
+            return datetime.fromisoformat(a["deadline"])
+
+        # A1: everyone except one; a few late; graded and released
+        for i, s in enumerate(studs):
+            if i == 11:
+                continue
+            offset = timedelta(hours=-random.randint(2, 60))
+            if i in (3, 7):
+                offset = timedelta(hours=30 + i)  # late
+            if i == 9:
+                offset = timedelta(minutes=8)  # inside grace
+            text = ER_TEXT if i not in (4, 5) else ER_TEXT  # 4 and 5 identical text -> similarity flag
+            submit(s, a1, dl(a1) + offset, f"ER_{s['user']['name'].split()[0]}.pdf",
+                   pdf(text if i in (4, 5) else vary(ER_TEXT, i), f"ER Diagram - {s['user']['name']}"))
+            if i == 0:
+                submit(s, a1, dl(a1) + offset + timedelta(hours=1), "ER_Arjun_v2.pdf", pdf(vary(ER_TEXT, 99), "ER Diagram v2 - Arjun"))
+
+        clock.freeze(dl(a1) + timedelta(days=4))
+        ws = c.get(f"/api/assignments/{a1['id']}/roster", headers={"Authorization": f"Bearer {T}"}).json()
+        crit1 = a1["criteria"]
+        feedback = ["Well-structured diagram; cardinalities are precise.", "Good attempt. Resolve the many-to-many with an associative entity.",
+                    "Weak entity is missing its identifying relationship.", "Excellent explanation and clean notation.",
+                    "Keys are not marked on two entities; otherwise solid."]
+        for i, row in enumerate(ws["rows"]):
+            if not row["submission"]:
+                continue
+            base = [random.choice([3, 3.5, 4, 4.5, 5]) for _ in crit1]
+            if i in (2, 10):
+                base = [2, 2.5, 2, 3]
+            fb = ("The diagram is missing key pieces: mark primary keys, resolve the many-to-many with an associative "
+                  "entity, and add the weak entity's identifying relationship.") if sum(base) < 12 else random.choice(feedback)
+            put(f"/api/assignments/{a1['id']}/grade/{row['student']['id']}", T, json={
+                "criteria_scores": {cr["id"]: {"score": sc, "comment": ""} for cr, sc in zip(crit1, base)},
+                "feedback": fb})
+        post(f"/api/assignments/{a1['id']}/release", T, json={})
+
+        # A2 (working days): mixed; graded but some not released yet
+        for i, s in enumerate(studs):
+            if i in (2, 11):
+                continue
+            offset = timedelta(hours=-random.randint(1, 40)) if i not in (6, 10) else timedelta(days=2, hours=3)
+            submit(s, a2, dl(a2) + offset, f"Normalisation_{s['user']['roll_number']}.pdf", pdf(vary(NORMAL_TEXT, i), "Normalisation"))
+        clock.freeze(dl(a2) + timedelta(days=3))
+        ws = c.get(f"/api/assignments/{a2['id']}/roster", headers={"Authorization": f"Bearer {T}"}).json()
+        crit2 = a2["criteria"]
+        for i, row in enumerate(ws["rows"][:6]):
+            if row["submission"]:
+                scores = [random.choice([4, 5, 6]), random.choice([5, 6, 7, 8]), random.choice([3, 4, 5, 6])]
+                if i == 2:
+                    scores = [2, 3, 2]
+                put(f"/api/assignments/{a2['id']}/grade/{row['student']['id']}", T, json={
+                    "criteria_scores": {cr["id"]: {"score": sc} for cr, sc in zip(crit2, scores)},
+                    "feedback": "Dependencies identified correctly; justify losslessness more formally."})
+        post(f"/api/assignments/{a2['id']}/release", T, json={"student_ids": [r["student"]["id"] for r in ws["rows"][:4]]})
+
+        # A3 (hourly penalty, cutoff open): recent, ungraded
+        for i, s in enumerate(studs):
+            if i in (2, 8, 11):
+                continue
+            off = timedelta(hours=-random.randint(1, 30)) if i not in (1, 5) else timedelta(hours=5 + i)
+            sql = SQL_TEXT if i in (1, 9) else vary_sql(i)
+            submit(s, a3, dl(a3) + off, f"lab3_{s['user']['roll_number']}.sql", (sql + f"-- by {s['user']['name']}\n").encode())
+
+        # A4 upcoming: a few early submissions
+        for s in studs[:4]:
+            submit(s, a4, NOW - timedelta(hours=random.randint(2, 20)), "proposal.pdf", pdf("Project: Hostel management system. " * 20, "Proposal"))
+
+        # OS
+        for i, s in enumerate(studs[:8]):
+            if i == 6:
+                continue
+            off = timedelta(hours=-random.randint(1, 30)) if i != 2 else timedelta(days=1, hours=2)
+            submit(s, b1, dl(b1) + off, "scheduling.pdf", pdf(vary(OS_TEXT, i), "CPU Scheduling"))
+
+        # Requests
+        clock.freeze(NOW - timedelta(hours=6))
+        post(f"/api/assignments/{a4['id']}/extensions", studs[6]["token"], json={
+            "kind": "extension", "reason": "I have a hackathon final on the deadline day (certificate attached on request).",
+            "requested_deadline": (NOW + timedelta(days=7)).replace(hour=18, minute=29).isoformat()})
+        post(f"/api/assignments/{a3['id']}/extensions", studs[2]["token"], json={
+            "kind": "exemption", "reason": "I was admitted to hospital with dengue from 2nd to 6th. Discharge summary available."})
+        post(f"/api/assignments/{a1['id']}/appeals", studs[2]["token"], json={
+            "message": "I think my weak entity Fine was overlooked — it is on page 1 with its identifying relationship to Loan."})
+        clock.freeze(NOW - timedelta(hours=2))
+        c.post(f"/api/assignments/{a4['id']}/comments", headers={"Authorization": f"Bearer {studs[1]['token']}"},
+               json={"body": "Ma'am, can the proposal include a team of 3?"})
+        c.post(f"/api/assignments/{a4['id']}/comments", headers={"Authorization": f"Bearer {T}"},
+               json={"body": "Yes, teams of up to 3 are fine. One submission per team member please."})
+        c.post(f"/api/classes/{dbms['id']}/announcements", headers={"Authorization": f"Bearer {T}"},
+               json={"body": "Mini project demos will be held in Lab 2 during the last week of December."})
+        clock.freeze(None)
+        print("Seeded. Teacher: meera@demo.edu / demo1234 · Student: arjun@demo.edu / demo1234")
+
+
+if __name__ == "__main__":
+    main()
