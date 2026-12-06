@@ -60,6 +60,14 @@ def vary_sql(i: int) -> str:
     return "\n".join(r.sample(SQL_VARIANTS, 4)) + f"\n-- query {i}: answers for questions 1-8, see comments\n"
 
 
+PROPOSALS = [
+ ("Hostel Room Allocation System", "Problem: Room allocation in our hostels is done on paper, which causes double bookings and long queues at the start of each semester. Goal: a web system where students apply for rooms, wardens approve them, and occupancy is visible in real time. Scope: student application, warden approval, room transfer requests and a mess fee ledger. Out of scope: online payments. Entities: Student, Room, Block, Warden, Application and Transfer. A Room belongs to one Block, and a Student holds at most one Room at a time. Stack: PostgreSQL, Django and React. Timeline: week 1-2 requirements and ER model, week 3-5 schema and APIs, week 6-8 frontend, week 9 testing with 30 students from Block C, week 10 report."),
+ ("Library Seat Booking", "Problem: During exams the central library fills by 8 am and students waste time searching for free seats. Goal: let students reserve a seat for two-hour slots and release it automatically if they do not check in within 15 minutes. Scope: seat map, booking, QR check-in and no-show penalties. Entities: Student, Seat, Zone, Slot and Booking, with a unique constraint on seat and slot. Stack: MySQL, Node.js and a mobile-friendly web app. Risk: library Wi-Fi in the basement is weak, so check-in must work with a cached QR code. Timeline: ten weeks with a pilot on the second floor reading room."),
+ ("Canteen Pre-order App", "Problem: The lunch rush at the main canteen means 25 minute waits and food running out. Goal: students pre-order before 11 am and collect at a pickup counter. Scope: menu management, ordering, token generation and a daily sales report for the canteen manager. Entities: Student, MenuItem, Order, OrderLine and Counter. Stack: PostgreSQL, Flask and React. Success measure: average wait under 10 minutes during the pilot week. Timeline: weeks 1-3 design, weeks 4-7 build, week 8 pilot, weeks 9-10 evaluation and report."),
+ ("Lab Equipment Tracker", "Problem: Lab equipment such as oscilloscopes and Arduino kits goes missing because issue records are kept in a notebook. Goal: track who has each item, when it is due back and its condition. Scope: issue and return with barcode scanning, overdue reminders and a damage log. Entities: Item, Category, Student, Issue and DamageReport. One Item can have many Issues over time but only one open Issue. Stack: SQLite for the pilot, then PostgreSQL, with a FastAPI backend. Timeline: ten weeks, piloted in the electronics lab with the lab assistant."),
+]
+
+
 def pdf(text: str, title: str) -> bytes:
     buf = io.BytesIO()
     c = canvas.Canvas(buf)
@@ -242,8 +250,8 @@ def main():
             submit(s, a3, dl(a3) + off, f"lab3_{s['user']['roll_number']}.sql", (sql + f"-- by {s['user']['name']}\n").encode())
 
         # A4 upcoming: a few early submissions
-        for s in studs[:4]:
-            submit(s, a4, NOW - timedelta(hours=random.randint(2, 20)), "proposal.pdf", pdf("Project: Hostel management system. " * 20, "Proposal"))
+        for s, (title, body) in zip(studs[:4], PROPOSALS):
+            submit(s, a4, NOW - timedelta(hours=random.randint(2, 20)), "proposal.pdf", pdf(body, f"Mini Project Proposal: {title}"))
 
         # OS
         for i, s in enumerate(studs[:8]):

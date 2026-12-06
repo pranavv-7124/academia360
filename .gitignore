@@ -10,3 +10,4 @@ backend/storage/
 .hypothesis/
 frontend/dist-demo/
 *.zip
+*.tsbuildinfo

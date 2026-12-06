@@ -40,7 +40,7 @@
   --color-missing-soft: #fde8e6;
 }
 
-/* ---------- Themes (attribute is our own; the Claude viewer uses data-theme) ---------- */
+/* ---------- Themes (own attribute, so an embedding page can keep data-theme) ---------- */
 :root { color-scheme: light; }
 :root[data-a360-theme="midnight"] {
   color-scheme: dark;
