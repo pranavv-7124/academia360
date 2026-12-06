@@ -135,14 +135,14 @@ export function Modal({ open, onClose, title, children, width = "max-w-lg", foot
 
 export function Tabs<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: { value: T; label: string; count?: number }[] }) {
   return (
-    <div className="flex gap-1 overflow-x-auto border-b border-line" role="tablist">
+    <div className="flex gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] shadow-[inset_0_-1px_0_var(--color-line)]" role="tablist">
       {items.map((it) => (
         <button key={it.value} role="tab" aria-selected={value === it.value} onClick={() => onChange(it.value)}
-          className={cx("relative -mb-px flex items-center gap-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap transition-colors",
+          className={cx("relative flex items-center gap-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap transition-colors",
             value === it.value ? "text-ink-700" : "text-muted hover:text-slate-ink")}>
           {it.label}
           {it.count !== undefined && <span className={cx("rounded-full px-1.5 text-[11px] num", value === it.value ? "bg-ink-100 text-ink-700" : "bg-paper text-muted")}>{it.count}</span>}
-          {value === it.value && <motion.span layoutId={`tab-${items.map((i) => i.value).join("")}`} className="absolute inset-x-2 -bottom-px h-0.5 rounded bg-ink-600" />}
+          {value === it.value && <motion.span layoutId={`tab-${items.map((i) => i.value).join("")}`} className="absolute inset-x-2 bottom-0 h-0.5 rounded bg-ink-600" />}
         </button>
       ))}
     </div>
