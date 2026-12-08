@@ -24,6 +24,11 @@ class Settings(BaseSettings):
     anthropic_api_key: str | None = None
     anthropic_model: str = "claude-sonnet-5-5"
     similarity_threshold: float = 0.45
+    # First college admin, created at startup if missing
+    institution_name: str = "Demo Institute of Technology"
+    admin_email: str | None = None
+    admin_password: str | None = None
+    admin_name: str = "College Admin"
 
     @property
     def cors_list(self) -> list[str]:

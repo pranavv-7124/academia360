@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core import clock
 from app.core.db import get_db
-from app.core.security import current_user, require_teacher
+from app.core.security import current_user, require_admin, require_teacher
 from app.models import (Appeal, Assignment, AuditEntry, ClassMember, ClassRoom, Extension, Holiday, Notification,
                         Submission, User, Workspace)
 from app.serializers import assignment_out
@@ -175,7 +175,7 @@ def get_workspace(user: User = Depends(require_teacher), db: Session = Depends(g
 
 
 @router.patch("/workspace")
-def patch_workspace(body: WorkspaceIn, user: User = Depends(require_teacher), db: Session = Depends(get_db)):
+def patch_workspace(body: WorkspaceIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     ws = db.get(Workspace, user.workspace_id)
     if body.weekend_days is not None and any(d not in range(7) for d in body.weekend_days):
         raise HTTPException(422, "Weekend days must be 0 (Mon) to 6 (Sun)")
@@ -184,11 +184,11 @@ def patch_workspace(body: WorkspaceIn, user: User = Depends(require_teacher), db
     audit.record(db, action="workspace.updated", entity="workspace", entity_id=ws.id, actor_id=user.id, workspace_id=ws.id,
                  data=body.model_dump(exclude_none=True))
     db.commit()
-    return get_workspace(user, db)
+    return get_workspace(user, db)  # admins pass require_teacher too
 
 
 @router.post("/workspace/holidays")
-def add_holiday(body: HolidayIn, user: User = Depends(require_teacher), db: Session = Depends(get_db)):
+def add_holiday(body: HolidayIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     ws = db.get(Workspace, user.workspace_id)
     if any(h.day == body.day for h in ws.holidays):
         raise HTTPException(409, "That date is already a holiday")
@@ -201,7 +201,7 @@ def add_holiday(body: HolidayIn, user: User = Depends(require_teacher), db: Sess
 
 
 @router.delete("/workspace/holidays/{holiday_id}")
-def delete_holiday(holiday_id: str, user: User = Depends(require_teacher), db: Session = Depends(get_db)):
+def delete_holiday(holiday_id: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     h = db.get(Holiday, holiday_id)
     if not h or h.workspace_id != user.workspace_id:
         raise HTTPException(404, "Holiday not found")

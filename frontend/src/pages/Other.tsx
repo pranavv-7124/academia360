@@ -8,6 +8,7 @@ import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useTheme } from "../lib/theme";
 import { ThemeCards } from "../components/ThemePicker";
+import { College } from "./Admin";
 import { fmtDate, fmtExact, fromLocalInput, relative, TIMEZONES, toLocalInput } from "../lib/format";
 import { describe } from "./Assignment";
 
@@ -152,15 +153,15 @@ export function AuditPage() {
 }
 
 export function SettingsPage() {
-  const { user, refresh } = useAuth();
+  const { user } = useAuth();
   const qc = useQueryClient();
   const staff = user?.role !== "student";
   const { theme, setTheme } = useTheme();
-  const [name, setName] = useState(user?.name || "");
-  const [roll, setRoll] = useState(user?.roll_number || "");
-  const profile = useMutation({
-    mutationFn: () => api("/api/auth/me", { method: "PATCH", body: { name, roll_number: roll || null } }),
-    onSuccess: () => { refresh(); toast.success("Profile saved"); }, onError: (e) => toast.error((e as Error).message),
+  const admin = user?.role === "admin";
+  const [pw, setPw] = useState({ current_password: "", new_password: "" });
+  const changePw = useMutation({
+    mutationFn: () => api("/api/auth/password", { body: pw }),
+    onSuccess: () => { setPw({ current_password: "", new_password: "" }); toast.success("Password changed"); }, onError: (e) => toast.error((e as Error).message),
   });
   const ws = useQuery({ queryKey: ["workspace"], queryFn: () => api("/api/workspace"), enabled: staff });
   const [hDay, setHDay] = useState("");
@@ -182,29 +183,42 @@ export function SettingsPage() {
       <Section title="Appearance">
         <Panel className="p-5"><ThemeCards value={theme} onPick={setTheme} /></Panel>
       </Section>
-      <Section title="Profile">
-        <Panel className="space-y-4 p-5">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
-            <Field label="Email"><Input value={user?.email} disabled /></Field>
-            {!staff && <Field label="Roll number"><Input value={roll} onChange={(e) => setRoll(e.target.value)} /></Field>}
-          </div>
-          <Button onClick={() => profile.mutate()} loading={profile.isPending}>Save profile</Button>
+      <Section title="Your college record">
+        <Panel className="p-5">
+          <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
+            {([["Name", user?.name], ["Email", user?.email], [user?.role === "student" ? "PRN" : "Employee ID", user?.roll_number],
+              ...(user?.role === "student" ? [["Programme", user?.programme], ["Year and semester", [user?.year_of_study && `Year ${user.year_of_study}`, user?.semester && `Semester ${user.semester}`].filter(Boolean).join(", ")],
+                ["Division", user?.division], ["CGPA", user?.cgpa != null ? user.cgpa.toFixed(2) : null]] : [["Designation", user?.designation], ["Department", user?.department]]),
+              ["College", user?.institution?.name]] as [string, any][]).map(([k, v]) => (
+              <div key={k}><dt className="text-muted">{k}</dt><dd className="mt-0.5 font-medium">{v || "–"}</dd></div>
+            ))}
+          </dl>
+          <p className="mt-4 text-xs text-muted">These details come from your verified ID card and your college's records. Ask your college admin if something is wrong.</p>
         </Panel>
       </Section>
+      <Section title="Password">
+        <Panel className="p-5">
+          <form className="grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end" onSubmit={(e) => { e.preventDefault(); changePw.mutate(); }}>
+            <Field label="Current password"><Input type="password" required autoComplete="current-password" value={pw.current_password} onChange={(e) => setPw({ ...pw, current_password: e.target.value })} /></Field>
+            <Field label="New password"><Input type="password" required minLength={8} autoComplete="new-password" value={pw.new_password} onChange={(e) => setPw({ ...pw, new_password: e.target.value })} /></Field>
+            <Button type="submit" loading={changePw.isPending}>Change</Button>
+          </form>
+        </Panel>
+      </Section>
+      {admin && <Section title="College"><College /></Section>}
       {staff && ws.data && (
         <>
-          <Section title="Workspace">
+          <Section title="College calendar">
             <Panel className="space-y-4 p-5">
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Name"><Input defaultValue={ws.data.name} onBlur={(e) => e.target.value !== ws.data.name && patchWs.mutate({ name: e.target.value })} /></Field>
-                <Field label="Default timezone"><Select value={ws.data.timezone} onChange={(e) => patchWs.mutate({ timezone: e.target.value })}>{TIMEZONES.map((t) => <option key={t}>{t}</option>)}</Select></Field>
+                <Field label="College"><Input value={ws.data.name} disabled /></Field>
+                <Field label="Default timezone"><Select disabled={!admin} value={ws.data.timezone} onChange={(e) => patchWs.mutate({ timezone: e.target.value })}>{TIMEZONES.map((t) => <option key={t}>{t}</option>)}</Select></Field>
               </div>
               <Field label="Weekend days (skipped in working-day penalties)">
                 <div className="flex flex-wrap gap-1.5">
                   {DAYS.map((d, i) => {
                     const on = ws.data.weekend_days.includes(i);
-                    return <button key={d} aria-pressed={on} onClick={() => patchWs.mutate({ weekend_days: on ? ws.data.weekend_days.filter((x: number) => x !== i) : [...ws.data.weekend_days, i] })}
+                    return <button key={d} aria-pressed={on} disabled={!admin} onClick={() => patchWs.mutate({ weekend_days: on ? ws.data.weekend_days.filter((x: number) => x !== i) : [...ws.data.weekend_days, i] })}
                       className={cx("w-12 rounded-md border py-1.5 text-sm", on ? "border-ink-500 bg-ink-50 font-medium text-ink-700" : "border-line text-muted")}>{d}</button>;
                   })}
                 </div>
@@ -213,17 +227,18 @@ export function SettingsPage() {
           </Section>
           <Section title="Holidays">
             <Panel className="p-5">
-              <div className="flex flex-wrap items-end gap-2">
+              {!admin && <p className="mb-3 text-sm text-muted">The college calendar is managed by your college admin. Working-day penalties skip these dates.</p>}
+              {admin && <div className="flex flex-wrap items-end gap-2">
                 <Field label="Date"><Input type="date" value={hDay} onChange={(e) => setHDay(e.target.value)} /></Field>
                 <Field label="Name" className="flex-1"><Input value={hName} onChange={(e) => setHName(e.target.value)} placeholder="Diwali" /></Field>
                 <Button disabled={!hDay || hName.length < 2} loading={addH.isPending} onClick={() => addH.mutate()}>Add</Button>
-              </div>
+              </div>}
               {ws.data.holidays.length === 0 ? <p className="mt-4 flex items-center gap-2 text-sm text-muted"><CalendarX2 className="size-4" />No holidays yet.</p> : (
                 <ul className="mt-4 divide-y divide-line">
                   {ws.data.holidays.map((h: any) => (
                     <li key={h.id} className="flex items-center justify-between py-2.5 text-sm">
                       <span><b className="num">{new Date(h.day + "T00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</b> {h.name}</span>
-                      <button onClick={() => delH.mutate(h.id)} className="rounded p-1.5 text-muted hover:bg-missing-soft hover:text-missing" aria-label={`Remove ${h.name}`}><Trash2 className="size-4" /></button>
+                      {admin && <button onClick={() => delH.mutate(h.id)} className="rounded p-1.5 text-muted hover:bg-missing-soft hover:text-missing" aria-label={`Remove ${h.name}`}><Trash2 className="size-4" /></button>}
                     </li>
                   ))}
                 </ul>

@@ -9,7 +9,20 @@ def num(v) -> float | None:
 
 
 def user_out(u: User) -> dict:
-    return {"id": u.id, "name": u.name, "email": u.email, "role": u.role, "roll_number": u.roll_number}
+    return {"id": u.id, "name": u.name, "email": u.email, "role": u.role, "roll_number": u.roll_number,
+            "has_photo": bool(u.photo_path)}
+
+
+def profile_out(u: User, private: bool = True) -> dict:
+    """The college record shown on the profile panel. CGPA is only shown to the person and admins."""
+    out = {**user_out(u), "status": u.status, "status_reason": u.status_reason, "verified_at": u.verified_at,
+           "programme": u.programme, "department": u.department, "year_of_study": u.year_of_study,
+           "semester": u.semester, "division": u.division, "designation": u.designation,
+           "workspace_id": u.workspace_id, "notify_email": u.notify_email, "is_active": u.is_active}
+    if private:
+        out["cgpa"] = float(u.cgpa) if u.cgpa is not None else None
+        out["cgpa_updated_at"] = u.cgpa_updated_at
+    return out
 
 
 def class_out(c: ClassRoom, role: str | None = None, **extra) -> dict:

@@ -5,6 +5,7 @@ import json
 import httpx
 import pytest
 
+from conftest import register
 from app.core.config import get_settings
 from app.services import gradesense
 
@@ -93,8 +94,8 @@ def test_http_error_is_friendly(settings, monkeypatch):
 def test_ai_suggest_endpoint_and_ai_assisted_flag(client, settings, monkeypatch):
     settings.ai_provider, settings.gemini_api_key = "gemini", "k"
     h = lambda t: {"Authorization": f"Bearer {t}"}
-    t = client.post("/api/auth/register", json={"name": "AI Teacher", "email": "ait@x.edu", "password": "teach-pass-9", "role": "teacher"}).json()
-    s = client.post("/api/auth/register", json={"name": "AI Student", "email": "ais@x.edu", "password": "stud-pass-9", "role": "student"}).json()
+    t = register(json={"name": "AI Teacher", "email": "ait@x.edu", "password": "teach-pass-9", "role": "teacher"}).json()
+    s = register(json={"name": "AI Student", "email": "ais@x.edu", "password": "stud-pass-9", "role": "student"}).json()
     c = client.post("/api/classes", headers=h(t["token"]), json={"name": "AI class"}).json()
     client.post("/api/classes/join", headers=h(s["token"]), json={"code": c["join_code"]})
     from datetime import datetime, timedelta, timezone

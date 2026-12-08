@@ -13,8 +13,8 @@ const KEY = "a360.demo.v1";
 const DEMO_PASSWORD = "demo1234";
 let S: State;
 
-class Http extends Error { constructor(public status: number, msg: string) { super(msg); } }
-const err = (status: number, msg: string): never => { throw new Http(status, msg); };
+class Http extends Error { constructor(public status: number, msg: string, public data?: unknown) { super(msg); } }
+const err = (status: number, msg: string, data?: unknown): never => { throw new Http(status, msg, data); };
 
 /* ---------------- storage ---------------- */
 const b64 = {
@@ -33,10 +33,10 @@ function fresh(): State {
   // Shift every timestamp so the demo is always "today": upcoming deadlines stay upcoming.
   // whole days, so an 11:59 PM deadline stays 11:59 PM
   const shift = Math.round((Date.now() - new Date(data.seeded_at).getTime()) / 86400000) * 86400000;
-  const dt = /^(created_at|updated_at|deadline|opens_at|hard_cutoff|received_at|requested_deadline|granted_deadline|decided_at|released_at|resolved_at|at)$/;
+  const dt = /^(created_at|updated_at|deadline|opens_at|hard_cutoff|received_at|requested_deadline|granted_deadline|decided_at|released_at|resolved_at|at|verified_at|cgpa_updated_at|expires_at|used_at)$/;
   for (const rows of Object.values(data.tables)) for (const r of rows) for (const k of Object.keys(r))
     if (dt.test(k) && typeof r[k] === "string") r[k] = new Date(new Date(r[k]).getTime() + shift).toISOString();
-  const st: State = { v: 1, tables: data.tables, files: data.files, secret: uid() + uid() };
+  const st: State = { v: 2, tables: data.tables, files: data.files, secret: uid() + uid() };
   S = st;
   for (const s of T("submissions")) s.signature = sign(s);
   // rebuild the hash chain over the shifted timestamps
@@ -48,7 +48,7 @@ function fresh(): State {
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) { const st = JSON.parse(raw); if (st.v === 1) { S = st; return; } }
+    if (raw) { const st = JSON.parse(raw); if (st.v === 2) { S = st; return; } }
   } catch { /* storage unavailable or corrupt */ }
   S = fresh();
   persist();
@@ -96,8 +96,10 @@ function currentUser(headers: Headers): Row {
   const t = headers.get("Authorization")?.replace("Bearer ", "") || "";
   const u = t.startsWith("demo.") ? get("users", t.slice(5)) : undefined;
   if (!u) err(401, "Not signed in");
+  if (!u!.is_active) err(401, "Account not found or suspended");
   return u!;
 }
+const UNVERIFIED_OK = ["/api/auth/me", "/api/auth/verification", "/api/users/"];
 const classRole = (classId: string, userId: string) => T("class_members").find((m) => m.class_id === classId && m.user_id === userId)?.role ?? null;
 function requireMember(classId: string, u: Row) { const r = classRole(classId, u.id); if (!r) err(404, "Class not found"); return r as string; }
 function requireStaff(classId: string, u: Row) { const r = requireMember(classId, u); if (r !== "teacher" && r !== "ta") err(403, "Only class staff can do this"); return r; }
@@ -168,7 +170,7 @@ function assess(a: Row, student: Row, pol = policyFor(a)): Assessment {
 }
 
 /* ---------------- serializers ---------------- */
-const userOut = (u: Row) => ({ id: u.id, name: u.name, email: u.email, role: u.role, roll_number: u.roll_number });
+const userOut = (u: Row) => ({ id: u.id, name: u.name, email: u.email, role: u.role, roll_number: u.roll_number, has_photo: !!u.photo_path });
 const classOut = (c: Row, role: string | null, extra: Row = {}) => ({ id: c.id, name: c.name, subject_code: c.subject_code, section: c.section,
   term: c.term, description: c.description, join_code: role === "teacher" || role === "ta" ? c.join_code : null, color: c.color, archived: c.archived, role, ...extra });
 const criteriaOf = (aid: string) => T("rubric_criteria").filter((c) => c.assignment_id === aid).sort((x, y) => x.position - y.position);
@@ -459,28 +461,341 @@ function attachInvites(u: Row) {
 }
 
 /* --- auth --- */
-on("POST", "/api/auth/register", (_, c) => {
-  const b = c.json; const email = String(b.email || "").trim().toLowerCase();
-  reqd(String(b.name || "").trim().length >= 2, "name: String should have at least 2 characters");
-  reqd(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email), "email: value is not a valid email address");
-  reqd(String(b.password || "").length >= 8, "password: String should have at least 8 characters");
-  reqd(["student", "teacher"].includes(b.role), "role: invalid role");
-  if (T("users").some((x) => x.email === email)) err(409, "An account with this email already exists");
-  const u: Row = { id: uid(), email, name: String(b.name).trim(), password_hash: sha256(b.password), role: b.role, roll_number: b.roll_number || null, workspace_id: null, is_active: true, notify_email: true, created_at: iso(now()) };
-  if (b.role === "teacher") { const ws = { id: uid(), name: b.institution || `${u.name.split(" ")[0]}'s workspace`, kind: "personal", timezone: "Asia/Kolkata", weekend_days: [6], created_at: iso(now()) }; T("workspaces").push(ws); u.workspace_id = ws.id; }
-  T("users").push(u); attachInvites(u);
-  audit("user.registered", "user", u.id, u.id, { role: u.role }, u.workspace_id);
-  return { token: "demo." + u.id, user: userOut(u) };
-});
 on("POST", "/api/auth/login", (_, c) => {
   const u = T("users").find((x) => x.email === String(c.json.email || "").toLowerCase());
   const ok = u && (u.password_hash ? u.password_hash === sha256(c.json.password || "") : c.json.password === DEMO_PASSWORD);
   if (!ok) err(401, "Incorrect email or password");
-  attachInvites(u!);
-  return { token: "demo." + u!.id, user: userOut(u!) };
+  if (!u!.is_active) err(403, "This account has been suspended by your college. Contact your college admin.");
+  if (u!.status === "verified") attachInvites(u!);
+  return { token: "demo." + u!.id, user: profileOut(u!) };
 });
-on("GET", "/api/auth/me", (_, c) => { const u = c.u(); return { ...userOut(u), notify_email: u.notify_email, workspace_id: u.workspace_id }; });
-on("PATCH", "/api/auth/me", (_, c) => { const u = c.u(); if (c.json.name) u.name = c.json.name; if ("roll_number" in c.json) u.roll_number = c.json.roll_number; return userOut(u); });
+on("GET", "/api/auth/me", (_, c) => { const u = c.u(); const ws = get("workspaces", u.workspace_id);
+  return { ...profileOut(u), institution: ws ? { id: ws.id, name: ws.name, short_name: ws.short_name } : null }; });
+on("PATCH", "/api/auth/me", (_, c) => { const u = c.u(); if (typeof c.json.notify_email === "boolean") u.notify_email = c.json.notify_email; return profileOut(u); });
+on("POST", "/api/auth/password", (_, c) => {
+  const u = c.u(); const cur = String(c.json.current_password || "");
+  const ok = u.password_hash ? u.password_hash === sha256(cur) : cur === DEMO_PASSWORD;
+  if (!ok) err(422, "Your current password is wrong.");
+  reqd(String(c.json.new_password || "").length >= 8, "new password: String should have at least 8 characters");
+  u.password_hash = sha256(c.json.new_password); return { ok: true };
+});
+
+/* --- identity: verified sign-up, mirrors app/modules/auth.py and app/services/identity.py --- */
+const profileOut = (u: Row, priv = true) => ({
+  ...userOut(u), status: u.status ?? "verified", status_reason: u.status_reason ?? null, verified_at: u.verified_at ?? null,
+  programme: u.programme ?? null, department: u.department ?? null, year_of_study: u.year_of_study ?? null, semester: u.semester ?? null,
+  division: u.division ?? null, designation: u.designation ?? null, workspace_id: u.workspace_id, notify_email: u.notify_email, is_active: u.is_active,
+  ...(priv ? { cgpa: u.cgpa ?? null, cgpa_updated_at: u.cgpa_updated_at ?? null } : {}),
+});
+const institutionNames = (ws: Row) => [ws.name, ...(ws.name_aliases || []), ...(ws.short_name ? [ws.short_name] : [])];
+const TITLES = new Set(["mr", "mrs", "ms", "miss", "dr", "prof", "sri", "shri", "smt", "kumari", "kum"]);
+const normName = (s: any) => String(s || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().match(/[a-z]+/g)?.filter((t) => !TITLES.has(t)) || [];
+function ratio(a: string, b: string) { // similar to Python's SequenceMatcher ratio, good enough for names
+  if (!a && !b) return 1; const m = a.length, n = b.length; const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) dp[i][j] = a[i - 1] === b[j - 1] ? dp[i - 1][j - 1] + 1 : Math.max(dp[i - 1][j], dp[i][j - 1]);
+  return (2 * dp[m][n]) / (m + n || 1);
+}
+function nameSimilarity(entered: string, printed: any) {
+  const a = normName(entered), b = normName(printed); if (!a.length || !b.length) return 0;
+  const covered = (xs: string[], ys: string[]) => xs.filter((x) => ys.includes(x) || (x.length === 1 && ys.some((y) => y.startsWith(x))) || ys.some((y) => y.length === 1 && x.startsWith(y))).length / xs.length;
+  const fa = a.filter((w) => w.length > 1), fb = b.filter((w) => w.length > 1);
+  const sets = Math.min(covered(fa.length ? fa : a, b), covered(fb.length ? fb : b, a));
+  return Math.max(sets, ratio([...a].sort().join(" "), [...b].sort().join(" ")));
+}
+const normId = (s: any) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+const institutionMatches = (printed: any, names: string[]) => { const p = normName(printed).join(" "); if (!p) return false;
+  return names.some((n) => { const q = normName(n).join(" "); return q && (p.includes(q) || q.includes(p) || ratio(p, q) >= 0.8); }); };
+
+type Chk = { key: string; label: string; result: "pass" | "review" | "fail"; detail: string };
+class Report {
+  checks: Chk[] = []; extracted: Row = {}; face_score: number | null = null; face_threshold = 0.45; liveness: number | null = null; duplicate_of: string | null = null;
+  add(key: string, label: string, result: Chk["result"], detail: string) { this.checks.push({ key, label, result, detail }); }
+  get outcome() { const r = new Set(this.checks.map((c) => c.result)); return r.has("fail") ? "fail" : r.has("review") ? "review" : "pass"; }
+  out() { return { outcome: this.outcome, checks: this.checks, extracted: this.extracted, face_score: this.face_score, face_threshold: this.face_threshold, liveness: this.liveness, duplicate_of: this.duplicate_of }; }
+}
+
+const ID_PROMPT = `You are checking a photo for a college identity verification system.
+Read the card in the image and answer with ONLY a JSON object, no other text:
+{"is_id_card": true or false (a real college/university ID card is clearly visible), "card_type": "student" | "staff" | "unknown",
+ "institution": "college or university name exactly as printed, or null", "name": "card holder's full name exactly as printed, or null",
+ "id_number": "PRN / enrolment / roll / employee number exactly as printed, or null", "programme": "course or programme, or null",
+ "department": "department or school, or null", "valid_until": "YYYY-MM-DD if a validity or expiry date is printed, else null",
+ "date_of_birth": "YYYY-MM-DD if printed, else null", "has_photo": true or false, "legibility": "clear" | "partly readable" | "unreadable",
+ "looks_edited": true or false (signs of editing, a screen photo of a photo, or a printed copy), "notes": "one short sentence, or empty"}
+Copy text exactly as printed. Never guess a value you cannot read: use null.`;
+
+function checkCard(r: Report, card: Row, role: string, name: string, idNumber: string, names: string[]) {
+  r.extracted = Object.fromEntries(["card_type", "institution", "name", "id_number", "programme", "department", "valid_until", "date_of_birth", "legibility", "notes"].map((k) => [k, card[k] ?? null]));
+  if (!card.is_id_card) { r.add("card", "College ID card", "fail", "The photo doesn't look like a college ID card."); return; }
+  if (card.legibility === "unreadable") { r.add("card", "College ID card", "fail", "The card is too blurry or dark to read. Retake it flat, in good light."); return; }
+  r.add("card", "College ID card", card.looks_edited ? "review" : "pass", card.looks_edited ? "The card may be edited or photographed from a screen. An admin will check it." : "A college ID card was found.");
+  const wanted = role === "teacher" ? "staff" : "student";
+  if (card.card_type && card.card_type !== "unknown" && card.card_type !== wanted) r.add("card_type", "Card type", "fail", `This is a ${card.card_type} card, but you're registering as a ${role}.`);
+  if (institutionMatches(card.institution, names)) r.add("institution", "College", "pass", `Card is from ${card.institution}.`);
+  else if (card.institution) r.add("institution", "College", "fail", `The card says “${card.institution}”, which isn't ${names[0]}.`);
+  else r.add("institution", "College", "review", "The college name on the card couldn't be read.");
+  const printed = normId(card.id_number);
+  if (!printed) r.add("id_number", "ID number", "review", "The ID number on the card couldn't be read.");
+  else if (printed === normId(idNumber)) r.add("id_number", "ID number", "pass", `${card.id_number} matches what you entered.`);
+  else r.add("id_number", "ID number", "fail", `The card shows ${card.id_number}, but you entered ${idNumber}.`);
+  const score = nameSimilarity(name, card.name);
+  if (score >= 0.85) r.add("name", "Name", "pass", `“${card.name}” matches.`);
+  else if (score >= 0.6) r.add("name", "Name", "review", `The card says “${card.name}”, which only partly matches “${name}”.`);
+  else r.add("name", "Name", "fail", `The card says “${card.name || "nothing readable"}”, which doesn't match “${name}”.`);
+  if (card.valid_until && /^\d{4}-\d{2}-\d{2}/.test(String(card.valid_until)) && String(card.valid_until).slice(0, 10) < iso(now()).slice(0, 10))
+    r.add("validity", "Card validity", "fail", `This card expired on ${card.valid_until}.`);
+}
+
+async function shrink(blob: Blob, max = 1000, q = 0.82): Promise<Blob> {
+  try {
+    const bmp = await createImageBitmap(blob); const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
+    return await new Promise((res) => c.toBlob((b) => res(b || blob), "image/jpeg", q));
+  } catch { return blob; }
+}
+const blobB64 = async (b: Blob) => b64.enc(new Uint8Array(await b.arrayBuffer()));
+
+async function verifyAndCreate(c: Ctx, kind: string, role: string, ws: Row, f: Row, invite: Row | null) {
+  const form = c.form!; const email = String(f.email || "").trim().toLowerCase(); const roll = String(f.roll || "").trim().toUpperCase();
+  const name = String(f.name || "").trim();
+  reqd(name.length >= 2, "name: String should have at least 2 characters");
+  reqd(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email), "email: value is not a valid email address");
+  reqd(roll.length >= 2, "ID number: String should have at least 3 characters");
+  if (form.get("consent") !== "true") err(422, "Please agree to the identity check before continuing.");
+  reqd(String(form.get("password") || "").length >= 8, "Use a password of at least 8 characters.");
+  if (ws.require_college_email && (ws.email_domains || []).length && !ws.email_domains.includes(email.split("@")[1])) err(422, `Use your college email (${ws.email_domains.map((d: string) => "@" + d).join(", ")}).`);
+  const card = form.get("id_card") as Blob | null; const frames = form.getAll("frames").filter((x) => x instanceof Blob) as Blob[];
+  reqd(card instanceof Blob && card.size > 0, "Add a photo of your ID card.");
+  if (frames.length < 1 || frames.length > 3) err(422, "Add one to three camera photos.");
+  const since = +now() - 3600_000;
+  if (T("verification_attempts").filter((a) => a.email === email && +D(a.created_at) >= since).length >= 5) err(429, "Too many verification attempts. Wait an hour and try again, or contact your college admin.");
+  const attempt = (outcome: string, summary: string) => T("verification_attempts").push({ id: uid(), workspace_id: ws.id, email, ip: null, roll_number: roll, outcome, summary: summary.slice(0, 2000), created_at: iso(now()) });
+  if (T("users").some((u) => u.email === email)) { attempt("duplicate", "email already registered"); err(409, "An account with this email already exists. Sign in instead."); }
+  if (T("users").some((u) => u.workspace_id === ws.id && String(u.roll_number || "").toUpperCase() === roll)) { attempt("duplicate", "college ID already registered"); err(409, `${roll} is already registered. If this is your ID, contact your college admin.`); }
+
+  const r = new Report();
+  // 1. read the card with Claude (the real server uses Gemini or Claude with an API key)
+  const sample = await sampler();
+  if (!sample) r.add("card", "College ID card", "review", "The card couldn't be read automatically here. An admin will check it by hand.");
+  else {
+    try { checkCard(r, await sample.json(ID_PROMPT, { images: [await shrink(card!, 1400, 0.9)], cache: false }), role, name, roll, institutionNames(ws)); }
+    catch { r.add("card", "College ID card", "review", "The card couldn't be read automatically. An admin will check it by hand."); }
+  }
+  // 2. faces
+  let face: { descriptor: number[] } | null = null; let photo: Blob | null = null;
+  const live = form.get("live") === "true";
+  try {
+    const F = await import("./faces");
+    r.face_threshold = Math.round((1 - F.SAME_PERSON) * 100) / 100;
+    let cardFace;
+    try { cardFace = (await F.oneFace(card!, "ID card")).face; }
+    catch (e) { if (e instanceof F.FaceError) r.add("card_photo", "Photo on card", "fail", "No face photo could be found on the ID card."); else throw e; }
+    if (cardFace) {
+      const shots = [];
+      for (const fr of frames) {
+        try { shots.push(await F.oneFace(fr, "camera photo")); }
+        catch (e) { if (e instanceof F.FaceError) { r.add("selfie", "Live photo", "fail", e.message); break; } throw e; }
+      }
+      if (shots.length === frames.length) {
+        const front = shots[0].face; const d = F.distance(front.descriptor, cardFace.descriptor);
+        r.face_score = Math.round((1 - d) * 1000) / 1000;
+        if (d <= F.SAME_PERSON) r.add("face", "Face match", "pass", "Your face matches the photo on the card.");
+        else if (d <= F.CLEAR_MISMATCH) r.add("face", "Face match", "review", "Your face only weakly matches the card photo (old photos often do). An admin will compare them.");
+        else r.add("face", "Face match", "fail", "Your face doesn't match the photo on the ID card.");
+        if (live && shots.length >= 2) {
+          const same = Math.max(...shots.slice(1).map((s) => F.distance(front.descriptor, s.face.descriptor)));
+          const turn = Math.max(...shots.slice(1).map((s) => Math.abs(s.face.yaw - front.yaw))); r.liveness = Math.round(turn * 1000) / 1000;
+          if (same > F.SAME_PERSON) r.add("liveness", "Liveness", "fail", "The camera photos show different people.");
+          else if (turn >= 0.12) r.add("liveness", "Liveness", "pass", "You followed the head-turn prompt.");
+          else r.add("liveness", "Liveness", "review", "We couldn't see you turn your head. An admin will check the photos.");
+        } else r.add("liveness", "Liveness", "review", live ? "Only one camera photo was taken. An admin will check it." : "Photos were uploaded instead of taken live. An admin will check them.");
+        face = front; photo = await F.cropJpeg(shots[0].canvas, front);
+        // 3. one account per person
+        let best: Row | null = null, bestD = 9;
+        for (const u of T("users")) if (u.workspace_id === ws.id && Array.isArray(u.face_embedding) && u.face_embedding.length === front.descriptor.length) {
+          const dd = F.distance(front.descriptor, u.face_embedding); if (dd < bestD) { bestD = dd; best = u; } }
+        if (best && bestD <= F.DUPLICATE) { r.duplicate_of = best.id; r.add("duplicate", "One account per person", "review", "This face is very similar to an existing account. An admin will check it isn't a second account."); }
+        else r.add("duplicate", "One account per person", "pass", "No other account has this face.");
+      }
+    }
+  } catch (e) {
+    console.warn("face check unavailable", e);
+    r.add("face", "Face match", "review", "Face matching couldn't run in this browser. An admin will compare the photos.");
+  }
+
+  if (r.outcome === "fail") { attempt("failed", r.checks.filter((x) => x.result === "fail").map((x) => x.detail).join("; ")); err(422, "We couldn't verify your identity.", { message: "We couldn't verify your identity.", report: r.out() }); }
+  const auto = r.outcome === "pass" && ((kind === "student_signup" && ws.auto_approve) || kind === "teacher_invite");
+  const u: Row = { id: uid(), email, name, password_hash: sha256(String(form.get("password"))), role, roll_number: roll, workspace_id: ws.id, is_active: true, notify_email: true,
+    status: auto ? "verified" : "pending", status_reason: null, verified_at: auto ? iso(now()) : null, ...f.fields, cgpa: null, cgpa_updated_at: null,
+    photo_path: null, face_embedding: face ? face.descriptor.map((x) => Math.round(x * 1e5) / 1e5) : null, created_at: iso(now()) };
+  T("users").push(u);
+  if (photo) { S.files["photo:" + u.id] = await blobB64(photo); u.photo_path = "photo:" + u.id; }
+  const req: Row = { id: uid(), workspace_id: ws.id, user_id: u.id, kind, report: r.out(), status: auto ? "approved" : "pending", auto, reviewer_id: null,
+    decision_reason: null, decided_at: auto ? iso(now()) : null, created_at: iso(now()),
+    entered: { name, email, roll_number: roll, ...f.fields, live_camera: live }, files: {} };
+  if (!(auto && ws.delete_id_images)) {
+    S.files[`vr:${req.id}:id_card`] = await blobB64(await shrink(card!)); const fr: string[] = [];
+    for (let i = 0; i < frames.length; i++) { S.files[`vr:${req.id}:camera_${i}`] = await blobB64(await shrink(frames[i], 640, 0.75)); fr.push(`vr:${req.id}:camera_${i}`); }
+    req.files = { id_card: `vr:${req.id}:id_card`, frames: fr };
+  } else req.files = { deleted_at: iso(now()) };
+  T("verification_requests").push(req);
+  if (invite) invite.used_at = iso(now());
+  attempt(auto ? "verified" : "pending", r.outcome);
+  audit(auto ? "user.verified" : "user.verification_requested", "user", u.id, u.id, { role, kind, outcome: r.outcome, face_score: r.face_score }, ws.id);
+  if (!auto) notify(T("users").filter((a) => a.workspace_id === ws.id && a.role === "admin").map((a) => a.id), "verification",
+    `${role === "teacher" ? "Teacher access request" : "Student verification"}: ${name}`, "Needs review before the account can be used.", "/admin/verifications");
+  if (auto) attachInvites(u);
+  return { token: "demo." + u.id, user: profileOut(u), verification: { status: req.status, report: req.report } };
+}
+
+const institution = (id?: string | null) => T("workspaces").find((w) => w.kind === "institution" && (!id || w.id === id));
+on("GET", "/api/institutions", () => T("workspaces").filter((w) => w.kind === "institution").map((w) => ({ id: w.id, name: w.name, short_name: w.short_name, email_domains: w.email_domains || [], require_college_email: !!w.require_college_email })));
+on("POST", "/api/auth/signup/student", async (_, c) => {
+  const fm = c.form; if (!fm) err(422, "Send the form as multipart data.");
+  const ws = institution(String(fm!.get("institution_id") || "")); if (!ws) err(404, "College not found");
+  const year = num(fm!.get("year_of_study"), 1); reqd(year >= 1 && year <= 6, "year: must be 1 to 6");
+  reqd(String(fm!.get("programme") || "").trim(), "programme: Field required");
+  const fields = { programme: String(fm!.get("programme")).trim(), department: String(fm!.get("department") || "").trim() || null, year_of_study: year, semester: year * 2 - 1,
+    division: String(fm!.get("division") || "").trim().toUpperCase() || null, designation: null };
+  return verifyAndCreate(c, "student_signup", "student", ws!, { name: fm!.get("name"), email: fm!.get("email"), roll: fm!.get("roll_number"), fields }, null);
+});
+const validInvite = (token: string) => {
+  const inv = T("staff_invites").find((i) => i.token_hash === sha256(token));
+  if (!inv || inv.revoked) err(404, "This invite link isn't valid. Ask your college admin for a new one.");
+  if (inv!.used_at) err(410, "This invite has already been used.");
+  if (D(inv!.expires_at) < now()) err(410, "This invite has expired. Ask your college admin for a new one.");
+  return inv!;
+};
+on("GET", "/api/auth/invite/:token", ([token]) => { const i = validInvite(token); const ws = get("workspaces", i.workspace_id)!;
+  return { email: i.email, name: i.name, employee_id: i.employee_id, department: i.department, designation: i.designation, role: i.role, institution: { id: ws.id, name: ws.name } }; });
+on("POST", "/api/auth/signup/teacher", async (_, c) => {
+  const fm = c.form; if (!fm) err(422, "Send the form as multipart data.");
+  const token = String(fm!.get("invite_token") || ""); let inv: Row | null = null; let ws: Row | undefined;
+  const email = String(fm!.get("email") || "").trim().toLowerCase(); const emp = String(fm!.get("employee_id") || "").trim().toUpperCase();
+  if (token) {
+    inv = validInvite(token); ws = get("workspaces", inv.workspace_id);
+    if (email !== inv.email) err(422, `This invite is for ${inv.email}. Use that email address.`);
+    if (inv.employee_id && emp !== String(inv.employee_id).toUpperCase()) err(422, "The employee ID doesn't match the one on your invite.");
+  } else { ws = institution(String(fm!.get("institution_id") || "")); if (!ws) err(422, "Choose your college."); }
+  const fields = { department: String(fm!.get("department") || "").trim(), designation: String(fm!.get("designation") || "").trim(), programme: null, year_of_study: null, semester: null, division: null };
+  return verifyAndCreate(c, inv ? "teacher_invite" : "teacher_request", inv?.role || "teacher", ws!, { name: fm!.get("name"), email, roll: emp, fields }, inv);
+});
+on("GET", "/api/auth/verification", (_, c) => {
+  const u = c.u(); const req = T("verification_requests").filter((r) => r.user_id === u.id).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+  return req ? { status: u.status, reason: u.status_reason, request: { kind: req.kind, status: req.status, created_at: req.created_at, decided_at: req.decided_at, report: req.report, decision_reason: req.decision_reason } }
+    : { status: u.status, request: null };
+});
+on("GET", "/api/users/:id/photo", ([id], c) => {
+  const viewer = c.u(); const t = get("users", id);
+  if (!t || !t.photo_path || !S.files[t.photo_path]) err(404, "No photo");
+  let ok = viewer.id === t!.id || (viewer.role === "admin" && viewer.workspace_id === t!.workspace_id);
+  if (!ok) { const mine = new Set(T("class_members").filter((m) => m.user_id === viewer.id && (m.role === "teacher" || m.role === "ta")).map((m) => m.class_id));
+    ok = T("class_members").some((m) => m.user_id === t!.id && mine.has(m.class_id)); }
+  if (!ok) err(404, "No photo");
+  return file(b64.dec(S.files[t!.photo_path]), "image/jpeg", "photo.jpg");
+});
+
+/* --- college admin --- */
+const requireAdmin = (u: Row) => { if (u.role !== "admin") err(403, "College admins only"); return u; };
+const reqOut = (r: Row, detail = false) => {
+  const checks: Chk[] = r.report?.checks || []; const user = get("users", r.user_id)!;
+  const out: Row = { id: r.id, kind: r.kind, status: r.status, auto: r.auto, created_at: r.created_at, decided_at: r.decided_at, decision_reason: r.decision_reason,
+    user: profileOut(user), outcome: r.report?.outcome, flags: checks.filter((x) => x.result !== "pass").map((x) => x.label), face_score: r.report?.face_score ?? null, duplicate_of: r.report?.duplicate_of ?? null };
+  if (detail) { const f = r.files || {}; Object.assign(out, { entered: r.entered, report: r.report,
+    files: [...(f.id_card ? ["id_card"] : []), ...(f.frames || []).map((_: string, i: number) => `camera_${i}`)], files_deleted: !!f.deleted_at }); }
+  return out;
+};
+const myReq = (u: Row, id: string) => { const r = get("verification_requests", id); if (!r || r.workspace_id !== u.workspace_id) err(404, "Verification not found"); return r!; };
+on("GET", "/api/admin/overview", (_, c) => {
+  const a = requireAdmin(c.u()); const ws = get("workspaces", a.workspace_id)!; const users = T("users").filter((u) => u.workspace_id === ws.id); const day = +now() - 86400_000;
+  return { institution: { id: ws.id, name: ws.name }, pending: T("verification_requests").filter((r) => r.workspace_id === ws.id && r.status === "pending").length,
+    students: users.filter((u) => u.role === "student" && u.status === "verified").length, teachers: users.filter((u) => u.role === "teacher" && u.status === "verified").length,
+    open_invites: T("staff_invites").filter((i) => i.workspace_id === ws.id && !i.used_at && !i.revoked && D(i.expires_at) > now()).length,
+    failed_24h: T("verification_attempts").filter((x) => x.workspace_id === ws.id && ["failed", "duplicate"].includes(x.outcome) && +D(x.created_at) >= day).length };
+});
+on("GET", "/api/admin/verifications", (_, c) => { const a = requireAdmin(c.u()); const st = c.query.get("status") || "pending";
+  return T("verification_requests").filter((r) => r.workspace_id === a.workspace_id && (st === "all" || r.status === st)).sort((x, y) => y.created_at.localeCompare(x.created_at)).map((r) => reqOut(r)); });
+on("GET", "/api/admin/verifications/:id", ([id], c) => { const a = requireAdmin(c.u()); const r = myReq(a, id); const out = reqOut(r, true);
+  if (r.report?.duplicate_of) { const o = get("users", r.report.duplicate_of); out.duplicate_user = o ? profileOut(o, false) : null; } return out; });
+on("GET", "/api/admin/verifications/:id/files/:name", ([id, name], c) => {
+  const a = requireAdmin(c.u()); const r = myReq(a, id); const f = r.files || {};
+  const key = name === "id_card" ? f.id_card : /^camera_\d+$/.test(name) ? (f.frames || [])[Number(name.slice(7))] : null;
+  if (!key || !S.files[key]) err(404, "File not available (it may have been deleted after review)");
+  const bytes = b64.dec(S.files[key]); const png = bytes[0] === 0x89;
+  return file(bytes, png ? "image/png" : "image/jpeg", name + (png ? ".png" : ".jpg"));
+});
+on("POST", "/api/admin/verifications/:id/decision", ([id], c) => {
+  const a = requireAdmin(c.u()); const r = myReq(a, id); if (r.status !== "pending") err(409, "This verification has already been decided.");
+  const approve = !!c.json.approve; const reason = String(c.json.reason || "").trim();
+  if (!approve && !reason) err(422, "Give a reason so the person knows what to fix.");
+  const u = get("users", r.user_id)!;
+  Object.assign(r, { status: approve ? "approved" : "rejected", reviewer_id: a.id, decided_at: iso(now()), decision_reason: reason || null });
+  Object.assign(u, { status: approve ? "verified" : "rejected", status_reason: reason || null, verified_at: approve ? iso(now()) : null });
+  if (!approve) { u.face_embedding = null; u.roll_number = null; }
+  const ws = get("workspaces", r.workspace_id);
+  if (ws?.delete_id_images) { for (const k of [r.files?.id_card, ...(r.files?.frames || [])]) if (k) delete S.files[k]; r.files = { deleted_at: iso(now()) }; }
+  if (approve) attachInvites(u);
+  audit(approve ? "user.verification_approved" : "user.verification_rejected", "user", u.id, a.id, { kind: r.kind, reason: reason || null }, r.workspace_id);
+  notify([u.id], "verification", approve ? "Your account is verified" : "Your verification was not approved", reason, "/");
+  return reqOut(r, true);
+});
+on("GET", "/api/admin/users", (_, c) => { const a = requireAdmin(c.u()); const role = c.query.get("role"); const q = (c.query.get("q") || "").toLowerCase();
+  return T("users").filter((u) => u.workspace_id === a.workspace_id && (!role || u.role === role) && (!q || `${u.name} ${u.email} ${u.roll_number}`.toLowerCase().includes(q)))
+    .sort((x, y) => x.name.localeCompare(y.name)).map((u) => profileOut(u)); });
+on("PATCH", "/api/admin/users/:id", ([id], c) => {
+  const a = requireAdmin(c.u()); const u = get("users", id); if (!u || u.workspace_id !== a.workspace_id) err(404, "Person not found");
+  if (u!.id === a.id && c.json.is_active === false) err(422, "You can't suspend your own account.");
+  for (const k of ["programme", "department", "year_of_study", "semester", "division", "designation", "is_active"]) if (k in c.json) u![k] = c.json[k];
+  if ("cgpa" in c.json) { const g = c.json.cgpa; if (g !== null && (isNaN(Number(g)) || Number(g) < 0 || Number(g) > 10)) err(422, "cgpa: must be between 0 and 10");
+    u!.cgpa = g === null ? null : q2(Number(g)); u!.cgpa_updated_at = iso(now()); }
+  audit("user.record_updated", "user", u!.id, a.id, c.json, a.workspace_id); return profileOut(u!);
+});
+on("POST", "/api/admin/records/import", async (_, c) => {
+  const a = requireAdmin(c.u()); const f = c.form?.get("file") as Blob | null; if (!f) err(422, "Upload a CSV file.");
+  const lines = (await f!.text()).replace(/^﻿/, "").split(/\r?\n/).filter((l) => l.trim());
+  const head = (lines.shift() || "").split(",").map((h) => h.trim().toLowerCase()); if (!head.includes("roll_number")) err(422, "The CSV needs a roll_number column.");
+  const byRoll = new Map(T("users").filter((u) => u.workspace_id === a.workspace_id && u.role === "student").map((u) => [String(u.roll_number || "").toUpperCase(), u]));
+  let updated = 0; const unknown: string[] = []; const errors: string[] = [];
+  lines.forEach((line, i) => {
+    const cells = line.split(",").map((x) => x.trim()); const row = Object.fromEntries(head.map((h, j) => [h, cells[j] || ""]));
+    const u = byRoll.get(row.roll_number.toUpperCase()); if (!u) { unknown.push(row.roll_number); return; }
+    if (row.cgpa) { const g = Number(row.cgpa); if (isNaN(g) || g < 0 || g > 10) { errors.push(`Row ${i + 2}: invalid number`); return; } u.cgpa = q2(g); u.cgpa_updated_at = iso(now()); }
+    for (const k of ["semester", "year_of_study"]) if (row[k]) u[k] = Number(row[k]);
+    for (const k of ["programme", "department", "division"]) if (row[k]) u[k] = row[k];
+    updated++;
+  });
+  audit("records.imported", "workspace", a.workspace_id, a.id, { updated, unknown: unknown.length }, a.workspace_id);
+  return { updated, unknown: unknown.slice(0, 50), errors: errors.slice(0, 50) };
+});
+const inviteOut = (i: Row) => ({ id: i.id, email: i.email, name: i.name, employee_id: i.employee_id, department: i.department, designation: i.designation, role: i.role,
+  expires_at: i.expires_at, used_at: i.used_at, created_at: i.created_at, state: i.revoked ? "revoked" : i.used_at ? "used" : D(i.expires_at) < now() ? "expired" : "open" });
+on("GET", "/api/admin/invites", (_, c) => { const a = requireAdmin(c.u()); return T("staff_invites").filter((i) => i.workspace_id === a.workspace_id).sort((x, y) => y.created_at.localeCompare(x.created_at)).map(inviteOut); });
+on("POST", "/api/admin/invites", (_, c) => {
+  const a = requireAdmin(c.u()); const b = c.json; const email = String(b.email || "").trim().toLowerCase();
+  reqd(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email), "email: value is not a valid email address"); reqd(String(b.name || "").trim().length >= 2, "name: String should have at least 2 characters");
+  if (T("users").some((u) => u.email === email)) err(409, "Someone already has an account with this email.");
+  const token = rand(32); const days = Math.min(30, Math.max(1, num(b.days_valid, 7)));
+  const inv: Row = { id: uid(), workspace_id: a.workspace_id, email, name: String(b.name).trim(), employee_id: String(b.employee_id || "").trim().toUpperCase() || null, department: b.department || null,
+    designation: b.designation || null, role: b.role === "admin" ? "admin" : "teacher", token_hash: sha256(token), expires_at: iso(new Date(+now() + days * 86400_000)), used_at: null, revoked: false, created_by: a.id, created_at: iso(now()) };
+  T("staff_invites").push(inv); audit("staff.invited", "invite", inv.id, a.id, { email, role: inv.role }, a.workspace_id);
+  return { ...inviteOut(inv), token, link: `/join/staff?token=${token}` };
+});
+on("DELETE", "/api/admin/invites/:id", ([id], c) => { const a = requireAdmin(c.u()); const i = get("staff_invites", id); if (!i || i.workspace_id !== a.workspace_id) err(404, "Invite not found");
+  i!.revoked = true; audit("staff.invite_revoked", "invite", i!.id, a.id, { email: i!.email }, a.workspace_id); return inviteOut(i!); });
+on("GET", "/api/admin/attempts", (_, c) => { const a = requireAdmin(c.u());
+  return T("verification_attempts").filter((x) => x.workspace_id === a.workspace_id).sort((x, y) => y.created_at.localeCompare(x.created_at)).slice(0, 100)
+    .map((x) => ({ id: x.id, email: x.email, roll_number: x.roll_number, outcome: x.outcome, summary: x.summary, created_at: x.created_at })); });
+const wsAdminOut = (w: Row) => ({ id: w.id, name: w.name, short_name: w.short_name ?? null, name_aliases: w.name_aliases || [], email_domains: w.email_domains || [],
+  require_college_email: !!w.require_college_email, auto_approve: w.auto_approve !== false, delete_id_images: w.delete_id_images !== false });
+on("GET", "/api/admin/institution", (_, c) => wsAdminOut(get("workspaces", requireAdmin(c.u()).workspace_id)!));
+on("PATCH", "/api/admin/institution", (_, c) => {
+  const a = requireAdmin(c.u()); const w = get("workspaces", a.workspace_id)!; const b = { ...c.json };
+  if (Array.isArray(b.email_domains)) b.email_domains = [...new Set(b.email_domains.map((d: string) => d.trim().toLowerCase().replace(/^@/, "")).filter(Boolean))].sort();
+  if (Array.isArray(b.name_aliases)) b.name_aliases = b.name_aliases.map((x: string) => x.trim()).filter(Boolean);
+  for (const k of ["name", "short_name", "name_aliases", "email_domains", "require_college_email", "auto_approve", "delete_id_images"]) if (k in b) w[k] = b[k];
+  audit("institution.updated", "workspace", w.id, a.id, b, w.id); return wsAdminOut(w);
+});
 
 /* --- classes --- */
 const COLORS = ["indigo", "emerald", "amber", "rose", "sky", "violet", "teal", "orange"];
@@ -507,6 +822,7 @@ on("POST", "/api/classes/join", (_, c) => {
   if (!cl || cl.archived) err(404, "No active class with that code");
   if (classRole(cl!.id, u.id)) err(409, "You are already in this class");
   if (u.role !== "student") err(403, "Only student accounts can join with a code. Ask the owner to add you as a TA.");
+  if (cl!.workspace_id !== u.workspace_id) err(404, "No active class with that code");
   T("class_members").push({ id: uid(), class_id: cl!.id, user_id: u.id, role: "student", created_at: iso(now()) });
   audit("class.joined", "class", cl!.id, u.id); notify([cl!.owner_id], "class.joined", `${u.name} joined ${cl!.name}`, "", `/classes/${cl!.id}`);
   return classOut(cl!, "student");
@@ -1020,12 +1336,12 @@ on("GET", "/api/audit/verify", (_, c) => { c.u(); return verifyChain(); });
 const wsOut = (ws: Row) => ({ id: ws.id, name: ws.name, timezone: ws.timezone, weekend_days: ws.weekend_days, holidays: T("holidays").filter((h) => h.workspace_id === ws.id).sort((a, b) => a.day.localeCompare(b.day)).map((h) => ({ id: h.id, day: h.day, name: h.name })) });
 const myWs = (u: Row) => { if (u.role === "student") err(403, "Teachers only"); return get("workspaces", u.workspace_id)!; };
 on("GET", "/api/workspace", (_, c) => wsOut(myWs(c.u())));
-on("PATCH", "/api/workspace", (_, c) => { const u = c.u(); const ws = myWs(u); for (const k of ["name", "timezone", "weekend_days"]) if (c.json[k] !== undefined && c.json[k] !== null) ws[k] = c.json[k];
+on("PATCH", "/api/workspace", (_, c) => { const u = requireAdmin(c.u()); const ws = myWs(u); for (const k of ["name", "timezone", "weekend_days"]) if (c.json[k] !== undefined && c.json[k] !== null) ws[k] = c.json[k];
   audit("workspace.updated", "workspace", ws.id, u.id, c.json, ws.id); return wsOut(ws); });
-on("POST", "/api/workspace/holidays", (_, c) => { const u = c.u(); const ws = myWs(u); reqd(/^\d{4}-\d{2}-\d{2}$/.test(c.json.day || ""), "day: invalid date");
+on("POST", "/api/workspace/holidays", (_, c) => { const u = requireAdmin(c.u()); const ws = myWs(u); reqd(/^\d{4}-\d{2}-\d{2}$/.test(c.json.day || ""), "day: invalid date");
   if (T("holidays").some((h) => h.workspace_id === ws.id && h.day === c.json.day)) err(409, "That date is already a holiday");
   const h = { id: uid(), workspace_id: ws.id, day: c.json.day, name: c.json.name }; T("holidays").push(h); audit("holiday.added", "workspace", ws.id, u.id, { day: h.day, name: h.name }, ws.id); return { id: h.id }; });
-on("DELETE", "/api/workspace/holidays/:id", ([id], c) => { const u = c.u(); const h = get("holidays", id); if (!h || h.workspace_id !== u.workspace_id) err(404, "Holiday not found");
+on("DELETE", "/api/workspace/holidays/:id", ([id], c) => { const u = requireAdmin(c.u()); const h = get("holidays", id); if (!h || h.workspace_id !== u.workspace_id) err(404, "Holiday not found");
   audit("holiday.removed", "workspace", h!.workspace_id, u.id, { day: h!.day }); S.tables.holidays = T("holidays").filter((x) => x !== h); return { ok: true }; });
 on("GET", "/api/health", () => ({ status: "ok", server_time: iso(now()), demo: true }));
 
@@ -1043,14 +1359,18 @@ export async function demoFetch(input: string, init: RequestInit = {}): Promise<
     const match = m === method && url.pathname.match(re);
     if (!match) continue;
     let cached: Row | null = null;
-    const ctx: Ctx = { u: () => (cached ??= currentUser(headers)), json, form, query: url.searchParams, headers };
+    const ctx: Ctx = { u: () => {
+      cached ??= currentUser(headers);
+      if (cached.status && cached.status !== "verified" && !UNVERIFIED_OK.some((p) => url.pathname.startsWith(p))) err(403, "Your account is waiting for verification by your college.");
+      return cached;
+    }, json, form, query: url.searchParams, headers };
     try {
       const out = await h(match.slice(1).map(decodeURIComponent), ctx);
       if (method !== "GET" || url.pathname.endsWith("download") || url.pathname.includes("report") || url.pathname.endsWith(".zip")) persist();
       if (out && (out as Res).blob) return new Response((out as Res).blob, { status: 200, headers: { "content-type": (out as Res).blob!.type, "content-disposition": `attachment; filename="${(out as Res).filename}"` } });
       return new Response(JSON.stringify(out ?? null), { status: 200, headers: { "content-type": "application/json" } });
     } catch (e) {
-      if (e instanceof Http) { if (method !== "GET") persist(); return new Response(JSON.stringify({ detail: e.message }), { status: e.status, headers: { "content-type": "application/json" } }); }
+      if (e instanceof Http) { if (method !== "GET") persist(); return new Response(JSON.stringify({ detail: e.data ?? e.message }), { status: e.status, headers: { "content-type": "application/json" } }); }
       console.error("demo server error", e);
       return new Response(JSON.stringify({ detail: "Something went wrong in the demo server." }), { status: 500, headers: { "content-type": "application/json" } });
     }

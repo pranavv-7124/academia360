@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, m as motion } from "framer-motion";
-import { Bell, BookOpen, Loader2, ClipboardCheck, Home, Inbox, LogOut, Menu, MessageCircleQuestion, ScrollText, Settings, ShieldCheck, X } from "lucide-react";
+import { BadgeCheck, Bell, BookOpen, Building2, ClipboardCheck, Home, Inbox, LayoutDashboard, Loader2, LogOut, MessageCircleQuestion, ScanFace, ScrollText, Settings, ShieldCheck, UserPlus, Users, X } from "lucide-react";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, DEMO } from "../lib/api";
@@ -8,7 +8,8 @@ import { useAuth } from "../lib/auth";
 import { relative } from "../lib/format";
 import { Copilot } from "./Copilot";
 import { ThemeButton } from "./ThemePicker";
-import { Avatar, cx } from "./ui";
+import { cx } from "./ui";
+import { useAuthedImage } from "./Verification";
 
 export function Logo({ light = false }: { light?: boolean }) {
   return (
@@ -71,69 +72,204 @@ function Notifications() {
   );
 }
 
-export function AppLayout() {
-  const { user, signOut } = useAuth();
-  const [mobile, setMobile] = useState(false);
-  const [copilot, setCopilot] = useState(false);
-  const loc = useLocation();
-  useEffect(() => { setMobile(false); }, [loc.pathname]);
-  const isStaff = user?.role !== "student";
-  const { data: counts } = useQuery({ queryKey: ["dashboard"], queryFn: () => api("/api/dashboard"), enabled: isStaff, staleTime: 15000 });
-  const pending = counts?.teacher?.stats?.pending_requests || 0;
+type NavItem = { to: string; label: string; icon: typeof Home; end?: boolean; badge?: number };
 
-  const links = [
+function useNavItems(): NavItem[] {
+  const { user } = useAuth();
+  const role = user?.role;
+  const { data: dash } = useQuery({ queryKey: ["dashboard"], queryFn: () => api("/api/dashboard"), enabled: role === "teacher", staleTime: 15000 });
+  const { data: admin } = useQuery({ queryKey: ["admin-overview"], queryFn: () => api("/api/admin/overview"), enabled: role === "admin", staleTime: 15000 });
+  if (role === "admin") {
+    return [
+      { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
+      { to: "/admin/verifications", label: "Verify", icon: ScanFace, badge: admin?.pending || 0 },
+      { to: "/admin/people", label: "People", icon: Users },
+      { to: "/admin/invites", label: "Staff", icon: UserPlus },
+      { to: "/audit", label: "Ledger", icon: ScrollText },
+      { to: "/settings", label: "Settings", icon: Settings },
+    ];
+  }
+  const staff = role === "teacher";
+  return [
     { to: "/", label: "Home", icon: Home, end: true },
     { to: "/classes", label: "Classes", icon: BookOpen },
-    { to: "/requests", label: isStaff ? "Requests" : "My requests", icon: Inbox, badge: isStaff ? pending : 0 },
-    ...(isStaff ? [{ to: "/audit", label: "Trust ledger", icon: ScrollText }] : []),
-    { to: "/verify", label: "Verify a receipt", icon: ShieldCheck },
+    { to: "/requests", label: "Requests", icon: Inbox, badge: staff ? dash?.teacher?.stats?.pending_requests || 0 : 0 },
+    ...(staff ? [{ to: "/audit", label: "Ledger", icon: ScrollText }] : [{ to: "/verify", label: "Receipts", icon: ShieldCheck }]),
     { to: "/settings", label: "Settings", icon: Settings },
   ];
+}
 
-  const nav = (
-    <nav className="flex h-full flex-col">
-      <div className="px-5 pb-6 pt-5"><Link to="/"><Logo light /></Link></div>
-      <div className="flex-1 space-y-0.5 px-3">
-        {links.map((l) => (
-          <NavLink key={l.to} to={l.to} end={l.end}
-            className={({ isActive }) => cx("flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-              isActive ? "bg-white/12 text-white" : "text-ink-200 hover:bg-white/6 hover:text-white")}>
-            <l.icon className="size-[18px]" />
-            <span className="flex-1">{l.label}</span>
-            {!!l.badge && <span className="rounded-full bg-marigold-500 px-1.5 text-[11px] font-bold text-ink-900 num">{l.badge}</span>}
-          </NavLink>
-        ))}
-      </div>
-      <div className="m-3 rounded-xl bg-white/6 p-3">
-        <div className="flex items-center gap-3">
-          <Avatar name={user?.name || "?"} size={34} />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium text-white">{user?.name}</p>
-            <p className="truncate text-xs text-ink-300 capitalize">{user?.role}{user?.roll_number ? `, ${user.roll_number}` : ""}</p>
-          </div>
-          <button onClick={signOut} className="rounded-md p-1.5 text-ink-300 hover:bg-white/10 hover:text-white" aria-label="Sign out" title="Sign out"><LogOut className="size-4" /></button>
-        </div>
+/** The bottom dock: the main navigation for every role. */
+function Dock() {
+  const items = useNavItems();
+  const loc = useLocation();
+  const active = (i: NavItem) => (i.end ? loc.pathname === i.to : loc.pathname === i.to || loc.pathname.startsWith(i.to + "/"))
+    || (i.to === "/classes" && loc.pathname.startsWith("/assignments"));
+  return (
+    <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 flex justify-center px-3 pb-[max(env(safe-area-inset-bottom),12px)] lg:left-[300px]">
+      <div className="flex w-full max-w-xl items-stretch gap-1 rounded-2xl border border-line bg-surface/92 p-1.5 shadow-[0_12px_40px_-12px_rgba(15,23,42,.35)] backdrop-blur-md">
+        {items.map((i) => {
+          const on = active(i);
+          return (
+            <NavLink key={i.to} to={i.to} end={i.end} aria-current={on ? "page" : undefined}
+              className={cx("relative flex flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-2 text-[11px] font-medium transition-colors",
+                on ? "text-white" : "text-muted hover:text-slate-ink")}>
+              {on && <motion.span layoutId="dock-active" className="absolute inset-0 rounded-xl bg-ink-600" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
+              <span className="relative">
+                <i.icon className="size-[19px]" />
+                {!!i.badge && <span className="absolute -right-2.5 -top-1.5 min-w-4 rounded-full bg-marigold-500 px-1 text-center text-[10px] font-bold leading-4 text-ink-900 num">{i.badge > 99 ? "99+" : i.badge}</span>}
+              </span>
+              <span className="relative">{i.label}</span>
+            </NavLink>
+          );
+        })}
       </div>
     </nav>
   );
+}
+
+function ProfilePhoto({ size = 104 }: { size?: number }) {
+  const { user } = useAuth();
+  const src = useAuthedImage(user?.has_photo ? `/api/users/${user.id}/photo` : null);
+  const initials = (user?.name || "?").replace(/^(Dr|Prof|Mr|Ms|Mrs)\.?\s+/i, "").split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+  return src
+    ? <img src={src} alt={`${user?.name}'s verified photo`} style={{ width: size, height: size }} className="rounded-[28%] object-cover ring-4 ring-white/10" />
+    : <span style={{ width: size, height: size, fontSize: size * 0.36 }} className="flex items-center justify-center rounded-[28%] bg-gradient-to-br from-ink-500 to-ink-700 font-bold tracking-tight text-white ring-4 ring-white/10" aria-hidden>{initials}</span>;
+}
+
+function CgpaGauge({ value }: { value: number | null | undefined }) {
+  const pct = value == null ? 0 : Math.max(0, Math.min(1, value / 10));
+  const r = 30, c = 2 * Math.PI * r * 0.75;
+  return (
+    <div className="relative size-[84px] shrink-0">
+      <svg viewBox="0 0 80 80" className="size-full -rotate-[225deg]" aria-hidden>
+        <circle cx="40" cy="40" r={r} fill="none" stroke="rgba(255,255,255,.12)" strokeWidth="7" strokeDasharray={`${c} 999`} strokeLinecap="round" />
+        <motion.circle cx="40" cy="40" r={r} fill="none" stroke="var(--color-marigold-500)" strokeWidth="7" strokeLinecap="round"
+          initial={{ strokeDasharray: `0 999` }} animate={{ strokeDasharray: `${c * pct} 999` }} transition={{ duration: 0.9, ease: "easeOut" }} />
+      </svg>
+      <span className="absolute inset-0 flex flex-col items-center justify-center pt-1">
+        <span className="text-[22px] font-bold leading-none text-white num">{value == null ? "–" : value.toFixed(2)}</span>
+        <span className="mt-0.5 text-[10px] text-ink-300">of 10</span>
+      </span>
+    </div>
+  );
+}
+
+function RailStat({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="rounded-xl bg-white/6 px-2.5 py-2">
+      <p className="text-[17px] font-semibold leading-tight text-white num">{value ?? "–"}</p>
+      <p className="mt-0.5 text-[11px] leading-tight text-ink-300">{label}</p>
+    </div>
+  );
+}
+
+/** Left rail: who you are, as your college records it. */
+function IdentityRail({ onNavigate }: { onNavigate?: () => void }) {
+  const { user, signOut } = useAuth();
+  const role = user?.role;
+  const { data: dash } = useQuery({ queryKey: ["dashboard"], queryFn: () => api("/api/dashboard"), enabled: role !== "admin", staleTime: 15000 });
+  const { data: admin } = useQuery({ queryKey: ["admin-overview"], queryFn: () => api("/api/admin/overview"), enabled: role === "admin", staleTime: 15000 });
+  const st = dash?.student?.stats;
+  const ts = dash?.teacher?.stats;
+  const roleLabel = role === "admin" ? "College admin" : role === "teacher" ? "Teaching staff" : "Student";
+  const rows: [string, React.ReactNode][] = role === "student"
+    ? [["PRN", <span className="font-mono text-[13px]">{user?.roll_number || "–"}</span>],
+       ["Programme", user?.programme],
+       ["Year", [user?.year_of_study && `Year ${user.year_of_study}`, user?.semester && `Sem ${user.semester}`, user?.division && `Div ${user.division}`].filter(Boolean).join(", ")],
+       ["Department", user?.department]]
+    : [[role === "admin" ? "Staff ID" : "Employee ID", <span className="font-mono text-[13px]">{user?.roll_number || "–"}</span>],
+       ["Role", user?.designation], ["Department", user?.department]];
 
   return (
-    <div className="min-h-screen lg:pl-64">
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 bg-ink-900 lg:block">{nav}</aside>
+    <div className="flex h-full flex-col overflow-y-auto px-5 pb-5 pt-5 text-ink-100">
+      <div className="flex items-center justify-between">
+        <Link to="/" onClick={onNavigate}><Logo light /></Link>
+      </div>
+      <div className="mt-7 flex flex-col items-center text-center">
+        <ProfilePhoto />
+        <p className="mt-4 text-[19px] font-semibold leading-tight text-white">{user?.name}</p>
+        <p className="mt-1 truncate text-xs text-ink-300">{user?.email}</p>
+        <span className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#2dd4bf]/12 px-2.5 py-1 text-[11px] font-semibold text-[#5eead4]">
+          <BadgeCheck className="size-3.5" />Verified {roleLabel.toLowerCase()}
+        </span>
+      </div>
+
+      <dl className="mt-6 space-y-2.5 rounded-2xl bg-white/5 p-4 text-[13px]">
+        {rows.filter(([, v]) => v).map(([k, v]) => (
+          <div key={k} className="flex items-baseline justify-between gap-3">
+            <dt className="shrink-0 text-ink-300">{k}</dt>
+            <dd className="min-w-0 text-right font-medium text-white">{v}</dd>
+          </div>
+        ))}
+      </dl>
+
+      {role === "student" && (
+        <div className="mt-3 flex items-center gap-4 rounded-2xl bg-white/5 p-4">
+          <CgpaGauge value={user?.cgpa} />
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-white">CGPA</p>
+            <p className="mt-0.5 text-[11px] leading-snug text-ink-300">{user?.cgpa == null ? "Not published by your college yet" : "From your college record"}</p>
+          </div>
+        </div>
+      )}
+
+      <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+        {role === "student" && <>
+          <RailStat label="On time" value={st?.on_time_pct != null ? `${st.on_time_pct}%` : null} />
+          <RailStat label="Avg score" value={st?.avg_pct != null ? `${Math.round(st.avg_pct)}%` : null} />
+          <RailStat label="Due now" value={st?.pending} />
+        </>}
+        {role === "teacher" && <>
+          <RailStat label="Classes" value={ts?.classes} />
+          <RailStat label="To grade" value={ts?.to_grade} />
+          <RailStat label="Requests" value={ts?.pending_requests} />
+        </>}
+        {role === "admin" && <>
+          <RailStat label="To verify" value={admin?.pending} />
+          <RailStat label="Students" value={admin?.students} />
+          <RailStat label="Teachers" value={admin?.teachers} />
+        </>}
+      </div>
+
+      <div className="mt-auto pt-6">
+        <p className="flex items-center gap-2 text-xs text-ink-300"><Building2 className="size-3.5 shrink-0" /><span className="truncate">{user?.institution?.name}</span></p>
+        <button onClick={signOut} className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 py-2 text-sm text-ink-200 hover:bg-white/6 hover:text-white">
+          <LogOut className="size-4" />Sign out
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function AppLayout() {
+  const { user, signOut } = useAuth();
+  const [profile, setProfile] = useState(false);
+  const [copilot, setCopilot] = useState(false);
+  const loc = useLocation();
+  useEffect(() => { setProfile(false); }, [loc.pathname]);
+  const isStaff = user?.role !== "student";
+
+  return (
+    <div className="min-h-screen lg:pl-[300px]">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[300px] bg-ink-900 lg:block">
+        <IdentityRail />
+      </aside>
       <AnimatePresence>
-        {mobile && (
+        {profile && (
           <>
-            <motion.div className="fixed inset-0 z-40 bg-ink-900/50 lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setMobile(false)} />
-            <motion.aside className="fixed inset-y-0 left-0 z-50 w-72 bg-ink-900 lg:hidden" initial={{ x: -300 }} animate={{ x: 0 }} exit={{ x: -300 }} transition={{ type: "spring", damping: 30, stiffness: 300 }}>
-              <button className="absolute right-3 top-5 p-1 text-ink-200" onClick={() => setMobile(false)} aria-label="Close menu"><X className="size-5" /></button>
-              {nav}
+            <motion.div className="fixed inset-0 z-40 bg-ink-900/50 lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setProfile(false)} />
+            <motion.aside className="fixed inset-x-0 bottom-0 z-50 max-h-[88vh] overflow-hidden rounded-t-3xl bg-ink-900 lg:hidden" role="dialog" aria-label="Your profile"
+              initial={{ y: "100%" }} animate={{ y: 0 }} exit={{ y: "100%" }} transition={{ type: "spring", damping: 32, stiffness: 320 }}>
+              <button className="absolute right-4 top-4 z-10 rounded-lg p-1.5 text-ink-200 hover:bg-white/10" onClick={() => setProfile(false)} aria-label="Close profile"><X className="size-5" /></button>
+              <div className="max-h-[88vh] overflow-y-auto"><IdentityRail onNavigate={() => setProfile(false)} /></div>
             </motion.aside>
           </>
         )}
       </AnimatePresence>
       {DEMO && (
         <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-marigold-100 px-4 py-2 text-center text-[13px] text-marigold-700">
-          <span>Browser demo: everything runs and is saved in this browser only. AI marking uses your own Claude account.</span>
+          <span>Browser demo: everything runs and is saved in this browser only. AI features use your own Claude account.</span>
           <button className="font-semibold underline underline-offset-2" onClick={async () => {
             if (!confirm("Reset all demo data to the starting state? Your changes in this browser will be lost.")) return;
             (await import("../demo/server")).resetDemo(); signOut(); location.reload();
@@ -141,21 +277,27 @@ export function AppLayout() {
         </div>
       )}
       <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-line bg-paper/85 px-4 backdrop-blur lg:px-8">
-        <button className="rounded-lg p-2 text-muted hover:bg-ink-50 lg:hidden" onClick={() => setMobile(true)} aria-label="Open menu"><Menu className="size-5" /></button>
-        <div className="lg:hidden"><Logo /></div>
-        <div className="flex-1" />
-        <button onClick={() => setCopilot(true)} className="flex items-center gap-2 rounded-lg border border-line bg-surface px-3 h-9 text-sm text-muted hover:border-ink-300 hover:text-slate-ink">
-          <MessageCircleQuestion className="size-4 text-ink-500" />
-          <span className="hidden sm:inline">Ask about your {isStaff ? "classes" : "assignments"}</span>
+        <button className="flex items-center gap-2 rounded-xl p-1 pr-2 hover:bg-ink-50 lg:hidden" onClick={() => setProfile(true)} aria-label="Open your profile">
+          <span className="overflow-hidden rounded-[30%]"><ProfilePhoto size={34} /></span>
+          <span className="text-left"><span className="block text-sm font-semibold leading-tight">{user?.name?.split(" ")[0]}</span>
+            <span className="block text-[11px] leading-tight text-muted">{user?.roll_number}</span></span>
         </button>
+        <div className="flex-1" />
+        {user?.role !== "admin" && (
+          <button onClick={() => setCopilot(true)} className="flex h-9 items-center gap-2 rounded-lg border border-line bg-surface px-3 text-sm text-muted hover:border-ink-300 hover:text-slate-ink">
+            <MessageCircleQuestion className="size-4 text-ink-500" />
+            <span className="hidden sm:inline">Ask about your {isStaff ? "classes" : "assignments"}</span>
+          </button>
+        )}
         <ThemeButton />
         <Notifications />
       </header>
-      <main className="mx-auto max-w-[1180px] px-4 py-6 lg:px-8 lg:py-8">
+      <main className="mx-auto max-w-[1180px] px-4 pb-32 pt-6 lg:px-8 lg:pt-8">
         <motion.div key={loc.pathname.split("/").slice(0, 3).join("/")} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.18 }}>
           <Suspense fallback={<div className="flex h-64 items-center justify-center"><Loader2 className="size-5 animate-spin text-ink-400" /></div>}><Outlet /></Suspense>
         </motion.div>
       </main>
+      <Dock />
       <Copilot open={copilot} onClose={() => setCopilot(false)} />
     </div>
   );

@@ -96,6 +96,8 @@ def join_class(body: JoinIn, user: User = Depends(current_user), db: Session = D
         raise HTTPException(409, "You are already in this class")
     if user.role != "student":
         raise HTTPException(403, "Only student accounts can join with a code. Ask the owner to add you as a TA.")
+    if c.workspace_id != user.workspace_id:
+        raise HTTPException(404, "No active class with that code")
     db.add(ClassMember(class_id=c.id, user_id=user.id, role="student"))
     audit.record(db, action="class.joined", entity="class", entity_id=c.id, actor_id=user.id, workspace_id=c.workspace_id)
     notify(db, [c.owner_id], "class.joined", f"{user.name} joined {c.name}", link=f"/classes/{c.id}")

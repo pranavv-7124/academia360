@@ -1,7 +1,7 @@
 import { m as motion } from "framer-motion";
-import { FileCheck2, GraduationCap, School, ShieldCheck, Upload } from "lucide-react";
+import { FileCheck2, GraduationCap, IdCard, ScanFace, School, ShieldCheck, Upload, Users } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Logo } from "../components/Layout";
 import { ThemeButton } from "../components/ThemePicker";
@@ -61,10 +61,10 @@ export function Landing() {
             penalties by your exact rules, so nobody argues about what was submitted or why marks were cut.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
-            <Link to="/register?role=teacher"><Button size="lg" icon={<School className="size-4" />}>Start as a teacher</Button></Link>
-            <Link to="/register?role=student"><Button size="lg" variant="secondary" icon={<GraduationCap className="size-4" />}>I'm a student</Button></Link>
+            <Link to="/signup"><Button size="lg" icon={<GraduationCap className="size-4" />}>I'm a student</Button></Link>
+            <Link to="/signup/teacher"><Button size="lg" variant="secondary" icon={<School className="size-4" />}>I teach here</Button></Link>
           </div>
-          <p className="mt-4 text-sm text-muted">Free for individual teachers. Students join with a class code.</p>
+          <p className="mt-4 text-sm text-muted">Accounts are verified with a college ID card and a live photo. Teachers are approved by the college.</p>
         </div>
         <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.1 }}>
           <PenaltyDemo />
@@ -76,6 +76,9 @@ export function Landing() {
             { icon: Upload, t: "Receipts students can show", d: "Each upload gets a receipt ID, the server's receive time and a SHA-256 fingerprint. Anyone can check a receipt online." },
             { icon: FileCheck2, t: "Penalties by your rules", d: "Grace periods, per-day or per-hour rates, working days, holidays, caps, minimum marks and hard cutoffs. Extensions recalculate instantly." },
             { icon: ShieldCheck, t: "A record that can't be quietly edited", d: "Grades, overrides and policy changes go into a hash-chained log. Changing any past entry breaks the chain." },
+            { icon: IdCard, t: "Only real students", d: "Sign-up reads the college ID card, matches it to what the student typed and to a live photo, and blocks second accounts." },
+            { icon: School, t: "Teachers approved by the college", d: "Nobody can make themselves a teacher. Staff join through an admin's invite or a request the admin approves." },
+            { icon: Users, t: "College records built in", d: "Admins keep programme, year and CGPA up to date, so students see their real record next to their coursework." },
           ].map((f) => (
             <div key={f.t}>
               <f.icon className="size-6 text-ink-600" />
@@ -89,27 +92,18 @@ export function Landing() {
   );
 }
 
-export function AuthPage({ mode }: { mode: "login" | "register" }) {
-  const { signIn, signUp } = useAuth();
+export function AuthPage() {
+  const { signIn } = useAuth();
   const nav = useNavigate();
-  const [params] = useSearchParams();
-  const [role, setRole] = useState<"student" | "teacher">((params.get("role") as "student" | "teacher") || "student");
-  const [form, setForm] = useState({ name: "", email: "", password: "", roll_number: "", institution: "" });
+  const [form, setForm] = useState({ email: "", password: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  async function go(email: string, password: string) {
     setBusy(true);
     setError("");
-    try {
-      if (mode === "login") await signIn(form.email, form.password);
-      else await signUp({ ...form, role, roll_number: form.roll_number || null, institution: form.institution || null });
-      nav("/");
-    } catch (err) {
-      setError((err as Error).message);
-    }
+    try { await signIn(email, password); nav("/"); } catch (err) { setError((err as Error).message); }
     setBusy(false);
   }
 
@@ -118,51 +112,45 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
       <div className="hidden flex-col justify-between bg-ink-900 p-10 lg:flex">
         <Link to="/"><Logo light /></Link>
         <div className="max-w-md">
-          <p className="text-3xl font-semibold leading-snug text-white">"Did my file upload?" now has an answer with a receipt number.</p>
-          <p className="mt-4 text-ink-200">Students get proof. Teachers get the missing list, the late list and the marks sheet without building them by hand.</p>
+          <p className="text-3xl font-semibold leading-snug text-white">Only verified students and staff get in.</p>
+          <p className="mt-4 text-ink-200">Every account is matched to a college ID card and a live face check, so there are no fake or duplicate accounts and no one can sign up as a teacher on their own.</p>
+          <ul className="mt-8 space-y-3 text-sm text-ink-100">
+            <li className="flex gap-3"><IdCard className="size-5 shrink-0 text-marigold-400" />ID card details read and matched to what you type</li>
+            <li className="flex gap-3"><ScanFace className="size-5 shrink-0 text-marigold-400" />Live photo matched to the card photo</li>
+            <li className="flex gap-3"><Users className="size-5 shrink-0 text-marigold-400" />One account per person, per college ID</li>
+          </ul>
         </div>
-        <p className="text-sm text-ink-300">Demo logins: meera@demo.edu or arjun@demo.edu, password demo1234</p>
+        <p className="text-sm text-ink-300">{DEMO ? "Demo logins: admin@, meera@ or arjun@demo.edu, password demo1234" : "\u00a0"}</p>
       </div>
       <div className="flex items-center justify-center px-5 py-12">
-        <form onSubmit={submit} className="w-full max-w-sm">
-          <div className="mb-8 lg:hidden"><Logo /></div>
-          <h1 className="text-2xl font-bold tracking-tight">{mode === "login" ? "Sign in" : "Create your account"}</h1>
-          <p className="mt-1 text-sm text-muted">
-            {mode === "login" ? <>New here? <Link className="font-medium text-ink-600 hover:underline" to="/register">Create an account</Link></>
-              : <>Already have one? <Link className="font-medium text-ink-600 hover:underline" to="/login">Sign in</Link></>}
-          </p>
-          {mode === "register" && (
-            <div className="mt-6 grid grid-cols-2 gap-2 rounded-xl bg-surface p-1 border border-line" role="radiogroup" aria-label="Account type">
-              {(["student", "teacher"] as const).map((r) => (
-                <button type="button" key={r} role="radio" aria-checked={role === r} onClick={() => setRole(r)}
-                  className={cx("flex items-center justify-center gap-2 rounded-lg py-2 text-sm font-medium capitalize transition-colors",
-                    role === r ? "bg-ink-600 text-white" : "text-muted hover:text-slate-ink")}>
-                  {r === "student" ? <GraduationCap className="size-4" /> : <School className="size-4" />}{r}
-                </button>
-              ))}
-            </div>
-          )}
+        <form onSubmit={(e: FormEvent) => { e.preventDefault(); go(form.email, form.password); }} className="w-full max-w-sm">
+          <div className="mb-8 flex items-center justify-between lg:hidden"><Logo /><ThemeButton /></div>
+          <h1 className="text-2xl font-bold tracking-tight">Sign in</h1>
+          <p className="mt-1 text-sm text-muted">Use the email you verified with your college.</p>
           <div className="mt-6 space-y-4">
-            {mode === "register" && <Field label="Full name"><Input required minLength={2} value={form.name} onChange={set("name")} autoComplete="name" /></Field>}
             <Field label="Email"><Input type="email" required value={form.email} onChange={set("email")} autoComplete="email" /></Field>
-            <Field label="Password" hint={mode === "register" ? "At least 8 characters." : undefined}>
-              <Input type="password" required minLength={mode === "register" ? 8 : 1} value={form.password} onChange={set("password")} autoComplete={mode === "login" ? "current-password" : "new-password"} />
-            </Field>
-            {mode === "register" && role === "student" && <Field label="Roll number (optional)"><Input value={form.roll_number} onChange={set("roll_number")} /></Field>}
-            {mode === "register" && role === "teacher" && <Field label="College or institution (optional)"><Input value={form.institution} onChange={set("institution")} /></Field>}
+            <Field label="Password"><Input type="password" required value={form.password} onChange={set("password")} autoComplete="current-password" /></Field>
           </div>
-          {DEMO && mode === "login" && (
+          {error && <p className="mt-4 rounded-lg bg-missing-soft px-3 py-2 text-sm text-missing" role="alert">{error}</p>}
+          <Button type="submit" className="mt-6 w-full" size="lg" loading={busy}>Sign in</Button>
+          {DEMO && (
             <div className="mt-6 rounded-xl border border-marigold-400/50 bg-marigold-100 p-4">
               <p className="text-sm font-medium text-marigold-700">Try the demo in one click</p>
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                <Button type="button" variant="secondary" loading={busy} onClick={async () => { setBusy(true); try { await signIn("meera@demo.edu", "demo1234"); nav("/"); } catch (e) { setError((e as Error).message); } setBusy(false); }} icon={<School className="size-4" />}>As teacher</Button>
-                <Button type="button" variant="secondary" loading={busy} onClick={async () => { setBusy(true); try { await signIn("arjun@demo.edu", "demo1234"); nav("/"); } catch (e) { setError((e as Error).message); } setBusy(false); }} icon={<GraduationCap className="size-4" />}>As student</Button>
+              <div className="mt-3 grid grid-cols-3 gap-2">
+                <Button type="button" variant="secondary" size="sm" loading={busy} onClick={() => go("arjun@demo.edu", "demo1234")} icon={<GraduationCap className="size-4" />}>Student</Button>
+                <Button type="button" variant="secondary" size="sm" loading={busy} onClick={() => go("meera@demo.edu", "demo1234")} icon={<School className="size-4" />}>Teacher</Button>
+                <Button type="button" variant="secondary" size="sm" loading={busy} onClick={() => go("admin@demo.edu", "demo1234")} icon={<ShieldCheck className="size-4" />}>Admin</Button>
               </div>
-              <p className="mt-2 text-xs text-marigold-700">Other students: diya@, kabir@, sara@demo.edu and more, password demo1234.</p>
             </div>
           )}
-          {error && <p className="mt-4 rounded-lg bg-missing-soft px-3 py-2 text-sm text-missing" role="alert">{error}</p>}
-          <Button type="submit" className="mt-6 w-full" size="lg" loading={busy}>{mode === "login" ? "Sign in" : "Create account"}</Button>
+          <div className="mt-8 grid gap-2 border-t border-line pt-6 text-sm">
+            <Link to="/signup" className="flex items-center justify-between rounded-xl border border-line bg-surface px-4 py-3 hover:border-ink-300">
+              <span><span className="block font-medium">New student?</span><span className="text-muted">Create an account with your college ID</span></span><GraduationCap className="size-5 text-ink-500" />
+            </Link>
+            <Link to="/signup/teacher" className="flex items-center justify-between rounded-xl border border-line bg-surface px-4 py-3 hover:border-ink-300">
+              <span><span className="block font-medium">Teaching staff?</span><span className="text-muted">Request access from your college admin</span></span><School className="size-5 text-ink-500" />
+            </Link>
+          </div>
         </form>
       </div>
     </div>

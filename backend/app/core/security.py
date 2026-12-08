@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import bcrypt
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -40,7 +40,12 @@ def sign(*parts: str) -> str:
     return hmac.new(get_settings().secret_key.encode(), msg, hashlib.sha256).hexdigest()
 
 
-def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer), db: Session = Depends(get_db)) -> User:
+# Paths an account can use before it is verified: its own profile and verification status.
+UNVERIFIED_OK = ("/api/auth/me", "/api/auth/verification", "/api/users/")
+
+
+def current_user(request: Request, creds: HTTPAuthorizationCredentials | None = Depends(bearer),
+                 db: Session = Depends(get_db)) -> User:
     if creds is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not signed in")
     try:
@@ -49,7 +54,15 @@ def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer), d
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session expired, please sign in again")
     user = db.get(User, payload.get("sub"))
     if not user or not user.is_active:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Account not found")
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Account not found or suspended")
+    if user.status != "verified" and not request.url.path.startswith(UNVERIFIED_OK):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Your account is waiting for verification by your college.")
+    return user
+
+
+def require_admin(user: User = Depends(current_user)) -> User:
+    if user.role != "admin":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "College admins only")
     return user
 
 

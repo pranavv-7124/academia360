@@ -8,6 +8,7 @@ from openpyxl import load_workbook
 from reportlab.pdfgen import canvas
 
 from app.core import clock
+from conftest import make_admin, register
 
 T0 = datetime(2026, 12, 1, 6, 0, tzinfo=timezone.utc)  # 11:30 AM IST
 
@@ -34,11 +35,11 @@ def auth(token):
 @pytest.fixture(scope="module")
 def world(client):
     clock.freeze(T0)
-    t = client.post("/api/auth/register", json={"name": "Meera Iyer", "email": "meera@college.edu", "password": "teach-pass-1",
+    t = register(json={"name": "Meera Iyer", "email": "meera@college.edu", "password": "teach-pass-1",
                                                  "role": "teacher", "institution": "RV College"}).json()
-    s1 = client.post("/api/auth/register", json={"name": "Arjun Rao", "email": "arjun@college.edu", "password": "stud-pass-1",
+    s1 = register(json={"name": "Arjun Rao", "email": "arjun@college.edu", "password": "stud-pass-1",
                                                   "role": "student", "roll_number": "1RV22CS001"}).json()
-    s2 = client.post("/api/auth/register", json={"name": "Diya Shah", "email": "diya@college.edu", "password": "stud-pass-2",
+    s2 = register(json={"name": "Diya Shah", "email": "diya@college.edu", "password": "stud-pass-2",
                                                   "role": "student"}).json()
     cls = client.post("/api/classes", headers=auth(t["token"]), json={"name": "DBMS", "subject_code": "CS501", "section": "A"}).json()
     # roster import: Diya exists (added now), Kabir doesn't (invite, auto-join later)
@@ -61,7 +62,7 @@ def world(client):
 
 
 def test_invite_auto_join(client, world):
-    k = client.post("/api/auth/register", json={"name": "Kabir Jain", "email": "kabir@college.edu", "password": "stud-pass-3", "role": "student"}).json()
+    k = register(json={"name": "Kabir Jain", "email": "kabir@college.edu", "password": "stud-pass-3", "role": "student"}).json()
     classes = client.get("/api/classes", headers=auth(k["token"])).json()
     assert [c["id"] for c in classes] == [world["cls"]["id"]]
     assert classes[0]["join_code"] is None  # students never see the join code
@@ -93,7 +94,7 @@ def test_teacher_cannot_submit_and_outsider_cannot_see(client, world):
     aid = world["a"]["id"]
     r = client.post(f"/api/assignments/{aid}/submit", headers=auth(world["t"]["token"]), files={"file": ("a.txt", b"hello world")})
     assert r.status_code == 403
-    out = client.post("/api/auth/register", json={"name": "Out Sider", "email": "out@x.com", "password": "outsider-1", "role": "student"}).json()
+    out = register(json={"name": "Out Sider", "email": "out@x.com", "password": "outsider-1", "role": "student"}).json()
     assert client.get(f"/api/assignments/{aid}", headers=auth(out["token"])).status_code == 404
 
 
@@ -251,7 +252,10 @@ def test_hard_cutoff_and_audit_chain(client, world):
 
 
 def test_working_days_and_holidays_endpoint(client, world):
-    th = auth(world["t"]["token"])
+    # the college calendar belongs to the admin; teachers can read it but not change it
+    assert client.post("/api/workspace/holidays", headers=auth(world["t"]["token"]),
+                       json={"day": "2026-12-25", "name": "Christmas"}).status_code == 403
+    th = auth(make_admin()["token"])
     r = client.post("/api/workspace/holidays", headers=th, json={"day": "2026-12-25", "name": "Christmas"})
     assert r.status_code == 200
     assert client.post("/api/workspace/holidays", headers=th, json={"day": "2026-12-25", "name": "Dup"}).status_code == 409

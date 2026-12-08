@@ -11,3 +11,6 @@ backend/storage/
 frontend/dist-demo/
 *.zip
 *.tsbuildinfo
+
+# face models (downloaded on first use)
+backend/models/*.onnx

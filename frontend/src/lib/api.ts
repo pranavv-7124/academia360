@@ -3,9 +3,12 @@ const TOKEN_KEY = "a360.token";
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** Structured detail from the server, e.g. a verification report. */
+  data: any;
+  constructor(status: number, message: string, data?: unknown) {
     super(message);
     this.status = status;
+    this.data = data;
   }
 }
 
@@ -21,6 +24,7 @@ export const tokenStore = {
 function messageFrom(body: unknown, status: number): string {
   const d = (body as { detail?: unknown })?.detail;
   if (typeof d === "string") return d;
+  if (d && typeof d === "object" && !Array.isArray(d) && typeof (d as { message?: unknown }).message === "string") return (d as { message: string }).message;
   if (Array.isArray(d) && d.length) {
     const first = d[0] as { msg?: string; loc?: string[] };
     const field = first.loc?.slice(-1)[0];
@@ -55,7 +59,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
       tokenStore.set(null);
       window.dispatchEvent(new Event("a360:logout"));
     }
-    throw new ApiError(res.status, messageFrom(data, res.status));
+    throw new ApiError(res.status, messageFrom(data, res.status), (data as { detail?: unknown })?.detail);
   }
   return data as T;
 }

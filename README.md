@@ -6,15 +6,16 @@
 
 **Every submission proven. Every deduction explained.**
 
-An assignment platform for colleges that settles the two arguments every teacher knows:
-*"I did submit it on time"* and *"why did I lose these marks?"*
+An assignment platform for colleges that settles the two arguments every teacher knows,
+*"I did submit it on time"* and *"why did I lose these marks?"*, and only lets verified students and staff in.
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React_19-20232A?logo=react&logoColor=61DAFB)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_v4-06B6D4?logo=tailwindcss&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-39_passing-2ea44f)
+![OpenCV](https://img.shields.io/badge/OpenCV-5C3EE8?logo=opencv&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-59_passing-2ea44f)
 
 <img src="docs/screenshots/landing.png" alt="Academia 360 landing page" width="900" />
 
@@ -30,10 +31,34 @@ Most college assignments still run on email, Google Forms and WhatsApp groups. T
 - Late penalties are applied by hand, inconsistently, and nobody can explain the number.
 - Grades get changed quietly, with no record of who changed what.
 - Teachers spend whole weekends marking work that follows the same rubric.
+- Anyone with a class code can join, and anyone can claim to be a teacher.
 
-Academia 360 replaces that with one system where the timing of every upload is provable, the penalty rules are applied the same way for everyone, and every change leaves a trace.
+Academia 360 replaces that with one system where every account belongs to a verified person, the timing of every upload is provable, the penalty rules are applied the same way for everyone, and every change leaves a trace.
 
 ## Highlights
+
+### 🪪 Only verified people get in
+Students sign up with their **college ID card** and a **live camera check**:
+
+1. The ID card photo is read by a vision model, and the name, PRN, college and validity date on it are compared with what the student typed.
+2. The face on the card is matched against a live photo from the camera, using OpenCV's YuNet face detector and SFace face recognition.
+3. A head-turn prompt makes it harder to pass with a printed photo.
+4. The face is compared with every existing account, so one person can't hold two accounts, and each PRN can only be registered once.
+
+If every check passes, the account is ready at once. If something is unclear, such as a name that only partly matches, it goes to the college admin's review queue with the card, the photos and the exact reasons. Clear failures create no account at all.
+
+**Nobody can make themselves a teacher.** Staff join only through a single-use, expiring invite from a college admin, or through a request that an admin approves, and they verify with their staff ID too. Sign-up attempts are rate-limited and logged, ID images are deleted once a decision is made, and the person's consent is recorded.
+
+<img src="docs/screenshots/signup.png" alt="Sign-up wizard asking for a photo of the college ID card" width="900" />
+
+<img src="docs/screenshots/admin-verification.png" alt="Admin review showing the ID card, camera photos, entered vs printed details and a possible duplicate account warning" width="900" />
+
+### 👤 Your profile, front and centre
+The left rail shows each person's verified photo and college record: PRN, programme, year, semester, division and **CGPA**. CGPA comes from the college's records (admins import it as a CSV), so students can't edit it. Navigation sits in a dock at the bottom of the screen, and on phones the profile opens as a sheet.
+
+<img src="docs/screenshots/student-dashboard.png" alt="Student home with the profile rail, CGPA gauge and bottom navigation dock" width="900" />
+
+<img src="docs/screenshots/mobile.png" alt="Phone layout with the profile sheet open" width="600" />
 
 ### 🧾 Signed submission receipts
 Every upload gets a receipt ID, a SHA-256 fingerprint of the file and the server's own timestamp, all signed with an HMAC. Students can download the receipt as a PDF, and anyone can check it on a public verification page, including whether a file matches the one that was submitted.
@@ -51,7 +76,7 @@ Marks are always saved as **drafts**. A teacher reviews them and releases them, 
 <img src="docs/screenshots/ai-marking.png" alt="GradeSense rubric scores with evidence quotes beside the student's submission" width="900" />
 
 ### 🔗 Trust ledger
-Every submission, grade, override, extension and policy change is written to a hash-chained audit log. Each entry includes the fingerprint of the one before it, so a quiet edit to any past entry breaks the chain and shows up immediately.
+Every sign-up decision, submission, grade, override, extension and policy change is written to a hash-chained audit log. Each entry includes the fingerprint of the one before it, so a quiet edit to any past entry breaks the chain and shows up immediately.
 
 <img src="docs/screenshots/trust-ledger.png" alt="Trust ledger showing an intact hash chain" width="900" />
 
@@ -67,15 +92,16 @@ Classic, Midnight, Aurora and Graphite. Users choose one on their first visit, w
 
 ## Everything else it does
 
-| For teachers | For students |
-| --- | --- |
-| Classes with join codes and CSV roster import | Join with a class code |
-| Assignment builder with a live penalty preview | Live deadline countdown that also shows the grace period |
-| Rubrics, drafts, release, penalty override with a reason | Versioned uploads that are safe to retry |
-| Extension and exemption requests in one inbox | Request an extension or a re-evaluation |
-| Similarity check that shows the matching passages | What-if simulator and score trend |
-| Closure report (xlsx), CSV export, ZIP of all files | Downloadable PDF receipts |
-| Ask-about-your-classes assistant built on the class records | Announcements, Q&A threads, notifications |
+| For college admins | For teachers | For students |
+| --- | --- | --- |
+| Verification queue with ID card, photos and reasons | Classes with join codes and CSV roster import | Sign up with a college ID card and a live photo |
+| Single-use staff invites; approve teacher requests | Assignment builder with a live penalty preview | Live deadline countdown that also shows the grace period |
+| Student records and CGPA import (CSV) | Rubrics, drafts, release, penalty override with a reason | Versioned uploads that are safe to retry |
+| Suspend accounts; see blocked sign-up attempts | Extension and exemption requests in one inbox | Request an extension or a re-evaluation |
+| College email domains, auto-approval and image-retention rules | Similarity check that shows the matching passages | What-if simulator and score trend |
+| College calendar: holidays and weekends | Closure report (xlsx), CSV export, ZIP of all files | Downloadable PDF receipts |
+|  | Ask-about-your-classes assistant built on the class records | Announcements, Q&A threads, notifications |
+
 
 Uploads are checked by content, not just by extension: empty, corrupt, mismatched and password-protected files are caught before they count as submitted. Once marks are released, resubmission is locked.
 
@@ -88,21 +114,23 @@ flowchart LR
   API --> RC["Receipts<br/>SHA-256 + HMAC + PDF"]
   API --> AU["Trust ledger<br/>hash-chained audit log"]
   API --> GS["GradeSense<br/>AI rubric marking"]
+  API --> ID["Identity checks<br/>ID card reading, YuNet + SFace faces"]
   API --> DB[("SQLAlchemy<br/>SQLite / PostgreSQL")]
   API --> FS[("File storage")]
 ```
 
 - **Penalty logic is a pure function.** The engine has no database and no clock, so results can be reproduced and tested in isolation. Results are always recalculated from stored records, never cached.
 - **Times are stored in UTC** and evaluated in each assignment's own timezone, so "days late" means calendar days where the class actually is.
-- **The frontend can run with no server.** A browser build carries a TypeScript port of the backend logic, so the full product can be demoed from static files.
+- **Verification is decided by rules, not by the model.** The vision model only reads the card; matching, thresholds, duplicate detection and the pass, review or fail decision are plain code with tests.
+- **The frontend can run with no server.** A browser build carries a TypeScript port of the backend logic (with face-api.js in place of OpenCV), so the full product can be demoed from static files.
 
 ## Quality
 
-There are 39 automated tests. The FairDeadline engine is covered by unit tests plus 600 randomized property checks: results are deterministic, penalties never go negative or exceed the cap, final marks never drop below the floor, and submitting later never costs less. Other tests cover the complete API workflow, permissions, file validation, receipt verification and tamper detection on the audit log.
+There are 59 automated tests. The FairDeadline engine is covered by unit tests plus 600 randomized property checks: results are deterministic, penalties never go negative or exceed the cap, final marks never drop below the floor, and submitting later never costs less. Other tests cover the complete API workflow, permissions, file validation, receipt verification and tamper detection on the audit log. Identity tests cover name matching (including initials and surname-first cards), mismatched or expired cards, someone else's card, duplicate faces and PRNs, rate limiting, teacher invites and requests, admin review, CGPA import and suspension.
 
 ## Tech stack
 
-**Backend:** Python 3.12, FastAPI, SQLAlchemy 2, Pydantic, JWT auth, bcrypt, ReportLab, pytest and Hypothesis
+**Backend:** Python 3.12, FastAPI, SQLAlchemy 2, Pydantic, JWT auth, bcrypt, OpenCV (YuNet, SFace), ReportLab, pytest and Hypothesis
 **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, TanStack Query, Framer Motion, Recharts, pdf.js
 **AI:** Google Gemini by default, with Anthropic models also supported, set in configuration
 
@@ -110,7 +138,8 @@ There are 39 automated tests. The FairDeadline engine is covered by unit tests p
 
 - Email notifications and Alembic migrations
 - Code assignments with a sandboxed test runner
-- Institution admin, departments and SSO
+- Certified liveness detection and SSO with college identity providers
+- Departments and multi-campus institutions
 - Student portfolios across semesters
 
 ## Getting started

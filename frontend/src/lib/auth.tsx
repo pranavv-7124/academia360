@@ -2,13 +2,20 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { useQueryClient } from "@tanstack/react-query";
 import { api, tokenStore } from "./api";
 
-export type User = { id: string; name: string; email: string; role: "student" | "teacher" | "admin"; roll_number: string | null };
+export type User = {
+  id: string; name: string; email: string; role: "student" | "teacher" | "admin"; roll_number: string | null;
+  has_photo?: boolean; status?: "verified" | "pending" | "rejected"; status_reason?: string | null; verified_at?: string | null;
+  programme?: string | null; department?: string | null; year_of_study?: number | null; semester?: number | null;
+  division?: string | null; designation?: string | null; cgpa?: number | null; cgpa_updated_at?: string | null;
+  institution?: { id: string; name: string; short_name?: string | null } | null;
+};
 
 type AuthCtx = {
   user: User | null;
   loading: boolean;
   signIn: (email: string, password: string) => Promise<User>;
-  signUp: (data: Record<string, unknown>) => Promise<User>;
+  /** Store a session returned by a sign-up endpoint. */
+  accept: (res: { token: string; user: User }) => User;
   signOut: () => void;
   refresh: () => Promise<void>;
 };
@@ -37,6 +44,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     tokenStore.set(res.token);
     qc.clear();
     setUser(res.user);
+    // load the full profile (institution and so on) in the background
+    api<User>("/api/auth/me").then(setUser).catch(() => undefined);
     return res.user;
   };
 
@@ -44,7 +53,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <Ctx.Provider value={{
       user, loading, refresh,
       signIn: async (email, password) => accept(await api("/api/auth/login", { body: { email, password } })),
-      signUp: async (data) => accept(await api("/api/auth/register", { body: data })),
+      accept,
       signOut: () => { tokenStore.set(null); qc.clear(); setUser(null); },
     }}>
       {children}

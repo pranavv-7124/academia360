@@ -9,6 +9,7 @@ import { LazyMotion } from "framer-motion";
 // Animation features load in their own chunk after first paint.
 const motionFeatures = () => import("./lib/motion-features").then((m) => m.default);
 import { AppLayout } from "./components/Layout";
+import { VerificationStatusPage } from "./components/Verification";
 import { PageLoader } from "./components/ui";
 import "./index.css";
 import { AuthProvider, useAuth } from "./lib/auth";
@@ -26,6 +27,12 @@ const Grading = lazy(() => import("./pages/Grading"));
 const AuditPage = lazy(() => import("./pages/Other").then((m) => ({ default: m.AuditPage })));
 const Requests = lazy(() => import("./pages/Other").then((m) => ({ default: m.Requests })));
 const SettingsPage = lazy(() => import("./pages/Other").then((m) => ({ default: m.SettingsPage })));
+const SignupPage = lazy(() => import("./pages/Signup"));
+const AdminHome = lazy(() => import("./pages/Admin").then((m) => ({ default: m.AdminHome })));
+const AdminVerifications = lazy(() => import("./pages/Admin").then((m) => ({ default: m.Verifications })));
+const AdminPeople = lazy(() => import("./pages/Admin").then((m) => ({ default: m.People })));
+const AdminInvites = lazy(() => import("./pages/Admin").then((m) => ({ default: m.Invites })));
+const AdminCollege = lazy(() => import("./pages/Admin").then((m) => ({ default: m.College })));
 
 const qc = new QueryClient({
   defaultOptions: { queries: { retry: (n, e: any) => n < 2 && (e?.status === 0 || e?.status >= 500), refetchOnWindowFocus: true, staleTime: 5000 } },
@@ -53,7 +60,13 @@ function Guard({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return <div className="min-h-screen"><PageLoader /></div>;
   if (!user) return <Navigate to="/welcome" replace />;
+  if (user.status && user.status !== "verified") return <VerificationStatusPage />;
   return <>{children}</>;
+}
+
+function Home() {
+  const { user } = useAuth();
+  return user?.role === "admin" ? <AdminHome /> : <Dashboard />;
 }
 
 function PublicOnly({ children }: { children: ReactNode }) {
@@ -78,11 +91,18 @@ function App() {
     <Suspense fallback={<div className="min-h-screen"><PageLoader /></div>}>
     <Routes>
       <Route path="/welcome" element={<PublicOnly><Landing /></PublicOnly>} />
-      <Route path="/login" element={<PublicOnly><AuthPage mode="login" /></PublicOnly>} />
-      <Route path="/register" element={<PublicOnly><AuthPage mode="register" /></PublicOnly>} />
+      <Route path="/login" element={<PublicOnly><AuthPage /></PublicOnly>} />
+      <Route path="/register" element={<Navigate to="/signup" replace />} />
+      <Route path="/signup" element={<Suspense fallback={<PageLoader />}><SignupPage kind="student" /></Suspense>} />
+      <Route path="/signup/teacher" element={<Suspense fallback={<PageLoader />}><SignupPage kind="teacher-request" /></Suspense>} />
+      <Route path="/join/staff" element={<Suspense fallback={<PageLoader />}><SignupPage kind="teacher-invite" /></Suspense>} />
       {!user && <Route path="/verify/:receiptId?" element={<VerifyRoute />} />}
       <Route element={<Guard><AppLayout /></Guard>}>
-        <Route index element={<Dashboard />} />
+        <Route index element={<Home />} />
+        <Route path="admin/verifications" element={<AdminVerifications />} />
+        <Route path="admin/people" element={<AdminPeople />} />
+        <Route path="admin/invites" element={<AdminInvites />} />
+        <Route path="admin/college" element={<AdminCollege />} />
         <Route path="classes" element={<Classes />} />
         <Route path="classes/:classId" element={<ClassDetail />} />
         <Route path="classes/:classId/assignments/new" element={<AssignmentForm />} />

@@ -27,6 +27,13 @@ class Workspace(TimestampMixin, Base):
     kind: Mapped[str] = mapped_column(String(20), default="personal")  # personal | institution
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kolkata")
     weekend_days: Mapped[list] = mapped_column(JSON, default=lambda: [6])
+    # Institution identity settings (kind == "institution")
+    short_name: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    name_aliases: Mapped[list] = mapped_column(JSON, default=list)       # other ways the name is printed on ID cards
+    email_domains: Mapped[list] = mapped_column(JSON, default=list)      # e.g. ["mituniversity.edu.in"]
+    require_college_email: Mapped[bool] = mapped_column(Boolean, default=False)
+    auto_approve: Mapped[bool] = mapped_column(Boolean, default=True)    # approve students automatically when every check passes
+    delete_id_images: Mapped[bool] = mapped_column(Boolean, default=True)  # delete ID and camera photos once a decision is made
     holidays: Mapped[list["Holiday"]] = relationship(back_populates="workspace", cascade="all, delete-orphan")
 
 
@@ -51,6 +58,71 @@ class User(TimestampMixin, Base):
     workspace_id: Mapped[str | None] = mapped_column(ForeignKey("workspaces.id"), nullable=True, index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     notify_email: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Verification: pending | verified | rejected
+    status: Mapped[str] = mapped_column(String(20), default="verified")
+    status_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # College record (read-only for the person once verified)
+    programme: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    department: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    year_of_study: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    semester: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    division: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    designation: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    cgpa: Mapped[Decimal | None] = mapped_column(Numeric(4, 2), nullable=True)
+    cgpa_updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    photo_path: Mapped[str | None] = mapped_column(String(400), nullable=True)
+    face_embedding: Mapped[list | None] = mapped_column(JSON, nullable=True)
+
+    __table_args__ = (UniqueConstraint("workspace_id", "roll_number", name="uq_user_college_id"),)
+
+
+class VerificationRequest(TimestampMixin, Base):
+    """One identity check: what the person entered, what the card said, and the decision."""
+    __tablename__ = "verification_requests"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=uid)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(30))  # student_signup | teacher_invite | teacher_request
+    entered: Mapped[dict] = mapped_column(JSON, default=dict)
+    report: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending | approved | rejected
+    auto: Mapped[bool] = mapped_column(Boolean, default=False)
+    files: Mapped[dict] = mapped_column(JSON, default=dict)  # {"id_card": path, "frames": [paths]}
+    reviewer_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    user: Mapped[User] = relationship(foreign_keys=[user_id])
+
+
+class VerificationAttempt(TimestampMixin, Base):
+    """Every sign-up try, including failed ones, for rate limiting and abuse review."""
+    __tablename__ = "verification_attempts"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=uid)
+    workspace_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    email: Mapped[str] = mapped_column(String(254), index=True)
+    ip: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    roll_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    outcome: Mapped[str] = mapped_column(String(20))
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class StaffInvite(TimestampMixin, Base):
+    """Teachers can only join through an admin's invite or an approved request."""
+    __tablename__ = "staff_invites"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=uid)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    email: Mapped[str] = mapped_column(String(254), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    employee_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    department: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    designation: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    role: Mapped[str] = mapped_column(String(20), default="teacher")
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
 
 
 class ClassRoom(TimestampMixin, Base):

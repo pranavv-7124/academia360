@@ -20,3 +20,33 @@ from app.main import app  # noqa: E402
 def client():
     with TestClient(app) as c:
         yield c
+
+
+# There is no open sign-up any more: tests create verified accounts directly, the way
+# the admin flow or the seed script does.
+class _Resp:
+    def __init__(self, data):
+        self._data = data
+
+    def json(self):
+        return self._data
+
+
+def register(json):
+    from app.core.db import SessionLocal
+    from app.core.security import create_token
+    from app.serializers import profile_out
+    from app.services import accounts
+    with SessionLocal() as db:
+        ws = accounts.ensure_institution(db, "RV College of Engineering")
+        u = accounts.create_user(db, name=json["name"], email=json["email"], password=json["password"],
+                                 role=json.get("role", "student"), workspace_id=ws.id,
+                                 roll_number=json.get("roll_number"))
+        from app.modules.auth import _attach_invites
+        _attach_invites(db, u)
+        db.commit()
+        return _Resp({"token": create_token(u.id), "user": profile_out(u)})
+
+
+def make_admin():
+    return register({"name": "College Admin", "email": "admin@college.edu", "password": "admin-pass-1", "role": "admin"}).json()
