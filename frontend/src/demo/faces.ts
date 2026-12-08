@@ -16,7 +16,8 @@ function load() {
   ready ??= (async () => {
     const base = new URL("./models/", document.baseURI).href;
     const tf = faceapi.tf as any;
-    try { await tf.setBackend("webgl"); } catch { await tf.setBackend("cpu"); }
+    const ok = await Promise.resolve(tf.setBackend("webgl")).catch(() => false);
+    if (!ok) await tf.setBackend("cpu");
     await tf.ready();
     const loadNet = async (net: { loadFromWeightMap: (m: any) => void }, name: string) => {
       const res = await fetch(base + name + ".json");
