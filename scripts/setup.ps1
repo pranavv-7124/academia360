@@ -66,14 +66,23 @@ foreach ($lib in @($fallbacks.Keys)) {
     if ($blocked -notcontains $lib) { continue }
     foreach ($v in $fallbacks[$lib]) {
         Ok "Windows blocked $lib; trying the widely used version $v"
-        & $venvPy -m pip install --force-reinstall --no-deps --quiet "$lib==$v"
+        & $venvPy -m pip install --quiet "$lib==$v"
         $one = & $venvPy scripts\check_libs.py $lib
         if ($one -like "ok *") { Ok "$lib $v loads"; break }
     }
 }
 $results = & $venvPy scripts\check_libs.py
 $blocked = @($results | Where-Object { $_ -like "blocked *" } | ForEach-Object { ($_ -split " ")[1] })
+$missing = @($results | Where-Object { $_ -like "missing *" } | ForEach-Object { ($_ -split " ")[1] })
+if ($missing.Count -gt 0) {
+    # a library that can't import for another reason, usually a dependency that didn't install
+    & $venvPy -m pip install --quiet -r backend\requirements.txt -r ml\requirements.txt pytz
+    $results = & $venvPy scripts\check_libs.py
+    $blocked = @($results | Where-Object { $_ -like "blocked *" } | ForEach-Object { ($_ -split " ")[1] })
+    $missing = @($results | Where-Object { $_ -like "missing *" } | ForEach-Object { ($_ -split " ")[1] })
+}
 $results | ForEach-Object { if ($_ -like "ok *") { Ok $_ } else { Warn $_ } }
+if ($missing.Count -gt 0) { Warn ("These libraries can't load: " + ($missing -join ", ") + ". See the lines above."); exit 1 }
 if ($blocked.Count -gt 0) {
     Warn ""
     Warn ("Windows is blocking: " + ($blocked -join ", ") + ".")
