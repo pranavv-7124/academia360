@@ -60,6 +60,13 @@ if ($blocked -contains "sqlalchemy") {
     $results = & $venvPy scripts\check_libs.py
     $blocked = @($results | Where-Object { $_ -like "blocked *" } | ForEach-Object { ($_ -split " ")[1] })
 }
+if ($blocked -contains "kernels") {
+    # optional speed-ups for transformers that these small models don't need
+    Ok "Windows blocked the optional 'kernels' package; removing it (the models don't need it)"
+    & $venvPy -m pip uninstall -y --quiet kernels
+    $results = & $venvPy scripts\check_libs.py
+    $blocked = @($results | Where-Object { $_ -like "blocked *" } | ForEach-Object { ($_ -split " ")[1] })
+}
 # Smart App Control mostly blocks brand-new files; older, widely used releases are usually allowed
 $fallbacks = @{ "pandas" = @("2.3.3", "2.2.3") }
 foreach ($lib in @($fallbacks.Keys)) {

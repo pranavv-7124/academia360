@@ -11,12 +11,16 @@ import subprocess
 import sys
 
 LIBS = ["sqlalchemy", "pydantic_core", "bcrypt", "numpy", "cv2", "PIL", "fitz", "docx", "pandas", "pyarrow",
-        "sklearn", "scipy", "rapidfuzz", "torch", "transformers", "datasets", "tokenizers", "matplotlib"]
+        "sklearn", "scipy", "rapidfuzz", "torch", "transformers", "datasets", "tokenizers", "matplotlib", "kernels",
+        "huggingface_hub", "transformers.models.roberta.modeling_roberta", "transformers.models.bert.modeling_bert",
+        "transformers.models.trocr.modeling_trocr", "pytesseract"]
 
 
 def check(name: str) -> tuple[str, str]:
     code = f"import {name}" + ("\nimport sqlalchemy.util._collections" if name == "sqlalchemy" else "")
-    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    if name == "kernels":  # optional: only report it when it is installed
+        code = "import importlib.util, sys\nsys.exit(0) if importlib.util.find_spec('kernels') is None else __import__('kernels')"
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={**__import__("os").environ, "USE_HUB_KERNELS": "0"})
     if r.returncode == 0:
         return "ok", ""
     err = (r.stderr.strip().splitlines() or [""])[-1]

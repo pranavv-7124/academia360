@@ -11,6 +11,7 @@ if (-not (Test-Path $venvPy)) {
 }
 $env:HF_HOME = Join-Path $root ".hf_cache"
 $env:PYTHONUTF8 = "1"
+$env:USE_HUB_KERNELS = "0"
 Set-Location (Join-Path $root "ml")
 & $venvPy -m gradesense_ml.train @args
 if ($LASTEXITCODE -eq 0) {
