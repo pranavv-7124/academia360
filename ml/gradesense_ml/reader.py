@@ -54,7 +54,11 @@ class Document:
         if methods <= {"text", "docx"}:
             return "typed"
         c = self.confidence
-        return "clear handwriting" if c >= 0.8 else "hard to read" if c >= 0.55 else "unreadable"
+        if c < 0.55:
+            return "unreadable"
+        if c < 0.8:
+            return "hard to read"
+        return "clear handwriting" if "handwriting" in methods else "clear scan"
 
     def summary(self) -> dict:
         return {"legibility": self.legibility, "confidence": round(self.confidence, 3),
