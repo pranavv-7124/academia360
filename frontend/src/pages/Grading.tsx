@@ -203,6 +203,7 @@ function Workspace({ d }: { d: any }) {
                   {ai.criteria.map((c: any) => (
                     <div key={c.id} className="rounded-lg bg-paper p-2.5 text-[13px]">
                       <div className="flex justify-between gap-2"><span className="font-medium">{c.title}</span><span className="shrink-0 num">{marks(c.score)}/{marks(c.max)}</span></div>
+                      {c.off_topic && <p className="mt-1 text-[12px] font-medium text-late">This part doesn't seem to answer the criterion. Check before saving.</p>}
                       {c.needs_check && <p className="mt-1 text-[12px] font-medium text-late">The two checks disagree here{c.first_opinion != null ? ` (${marks(c.first_opinion)} and ${marks(c.second_opinion)})` : ""}. Please look at this one.</p>}
                       {c.reasoning && <p className="mt-1 text-muted">{c.reasoning}</p>}
                       {c.evidence.map((e: string, i: number) => <p key={i} className="mt-1 border-l-2 border-ink-300 pl-2 italic">"{e}"</p>)}

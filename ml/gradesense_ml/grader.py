@@ -28,6 +28,7 @@ from . import features as F
 from .policy import Policy, round_marks
 from .scorers import ClassicScorer
 
+OFF_TOPIC_RAW = 0.35  # below this raw score, an answer with none of the key ideas is treated as not addressing the criterion
 SENT = re.compile(r"(?<=[.!?])\s+|\n+")
 
 
@@ -105,19 +106,30 @@ class LocalGrader:
                 unc = float(u[order[0]])
                 best = chunks[order[0]]
             unc += 0.5 * (1 - max(0.0, min(1.0, reading_confidence)))
-            frac = float(self.policy.apply([raw], [unc], style)[0])
-            mx = float(c["max_marks"])
-            score = round_marks(frac, mx, style)
-            missing = _missing(reference, question, text, self.classic.idf)
             keys = F.key_terms(reference, question, self.classic.idf, top=10)
-            covered = len(keys) - len([k for k in keys if k not in set(F.tokens(text))])
-            evidence = [_best_sentence(best, reference)] if best else []
-            reasoning = (f"Covers {covered} of {len(keys)} key ideas for this criterion." if keys else "Compared with the criterion description.")
-            if unc >= 0.2:
-                reasoning += " The model is unsure here, so the suggestion leans towards the student; please check this one."
+            have = set(F.tokens(text))
+            covered = sum(1 for k in keys if k in have)
+            # Benefit of the doubt is for answers that engage with the criterion: scale the lean by how many of its
+            # key ideas appear, and give none to an answer that touches none of them and that the model also rates low.
+            relevance = min(1.0, covered / max(1, len(keys)) / 0.25) if keys else 1.0
+            off_topic = bool(keys) and covered == 0 and raw < OFF_TOPIC_RAW and reading_confidence >= 0.8
+            mx = float(c["max_marks"])
+            if off_topic:
+                score = 0.0
+            else:
+                frac = float(self.policy.apply([raw], [unc], style, relevance)[0])
+                score = round_marks(frac, mx, style)
+            missing = _missing(reference, question, text, self.classic.idf)
+            evidence = [_best_sentence(best, reference)] if best and not off_topic else []
+            if off_topic:
+                reasoning = "The answer doesn't seem to address this criterion: none of its key ideas appear. Please check before saving."
+            else:
+                reasoning = (f"Covers {covered} of {len(keys)} key ideas for this criterion." if keys else "Compared with the criterion description.")
+                if unc >= 0.2 and relevance > 0.5:
+                    reasoning += " The model is unsure here, so the suggestion leans towards the student; please check this one."
             out.append({"id": c["id"], "title": c["title"], "max": mx, "score": score, "raw": round(raw, 3), "uncertainty": round(unc, 3),
                         "evidence": [e[:300] for e in evidence], "verified": bool(evidence), "read_from_image": False,
-                        "reasoning": reasoning, "missing": missing if score < mx else []})
+                        "reasoning": reasoning, "missing": missing if score < mx else [], "off_topic": off_topic})
         strengths = [f"{o['title']}: well covered" for o in out if o["max"] and o["score"] / o["max"] >= 0.75][:3]
         improvements = [f"{o['title']}: add {', '.join(o['missing'][:3])}" for o in out if o["missing"]][:3]
         conf = max((o["uncertainty"] for o in out), default=0.0)

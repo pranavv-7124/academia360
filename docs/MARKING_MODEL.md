@@ -23,9 +23,10 @@ A model that is right on average still under-marks some students. So the suggest
 
 1. **Calibration.** Raw scores are mapped to the marks human examiners actually gave, using held-out questions.
 2. **Benefit of the doubt.** The less sure the model is (its two scorers disagree, or the page was hard to read), the more the suggestion leans up.
-3. **Marking style per assignment.** Teachers pick *Lenient*, *Moderate* (default) or *Strict*. Each one has a limit on how often the model may mark an answer more than a quarter of the marks below the human mark: 3%, 6% and 12%. The training run tunes each style to stay within its limit while keeping as close as possible to human marks.
-4. **Rounding.** Lenient and moderate round up to the next half mark.
-5. **Second opinion.** With an AI key as well, both mark the work. Where they disagree by more than a quarter of a criterion, the teacher is told, and in moderate and lenient marking the higher mark is suggested.
+3. **Only for answers that engage.** The lean shrinks with how many of the criterion's key ideas the answer touches. An answer that touches none of them and that the model also rates low gets no marks for that criterion, flagged for the teacher to check, so off-topic text never collects benefit-of-the-doubt marks.
+4. **Marking style per assignment.** Teachers pick *Lenient*, *Moderate* (default) or *Strict*. Each one has a limit on how often the model may mark an answer more than a quarter of the marks below the human mark: 3%, 6% and 12%. The training run tunes each style to stay within its limit while keeping as close as possible to human marks.
+5. **Rounding.** Lenient and moderate round up to the next half mark.
+6. **Second opinion.** With an AI key as well, both mark the work. Where they disagree by more than a quarter of a criterion, the teacher is told, and in moderate and lenient marking the higher mark is suggested.
 
 Nothing is final until the teacher saves and releases it. Students can then raise a **mark query** on specific criteria; the teacher sees the query, their own marks, the AI's first marking, an optional AI re-check that takes the student's argument into account, and the work itself, all on one screen.
 

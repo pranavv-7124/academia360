@@ -68,9 +68,11 @@ class Policy:
     def calibrate(self, raw) -> np.ndarray:
         return np.interp(np.asarray(raw, float), self.iso_x, self.iso_y)
 
-    def apply(self, raw, uncertainty, style: str = "moderate") -> np.ndarray:
+    def apply(self, raw, uncertainty, style: str = "moderate", relevance=1.0) -> np.ndarray:
+        """relevance (0..1) scales the lean: benefit of the doubt is for answers that engage with the criterion."""
         s = self.styles.get(style) or self.styles["moderate"]
-        return np.clip(self.calibrate(raw) + s["lean"] * np.asarray(uncertainty, float) + s["nudge"], 0.0, 1.0)
+        lean = s["lean"] * np.asarray(uncertainty, float) + s["nudge"]
+        return np.clip(self.calibrate(raw) + np.asarray(relevance, float) * lean, 0.0, 1.0)
 
     def save(self, path: Path) -> None:
         path.write_text(json.dumps(asdict(self), indent=2))

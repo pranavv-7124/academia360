@@ -72,6 +72,9 @@ def test_train_offline_and_grade(tmp_path):
     sure = g.grade("Stacks and queues", "", crit, "A stack is LIFO: we push and pop at the top.", reading_confidence=1.0)
     assert unsure["criteria"][0]["score"] >= sure["criteria"][0]["score"]  # hard-to-read pages never cost marks
     assert passages("") == []
+    off = g.grade("Stacks and queues", "", crit, "I enjoyed the cricket match on Sunday with my friends.")["criteria"][0]
+    assert off["off_topic"] and off["score"] == 0 and "doesn't seem to address" in off["reasoning"]
+    assert not good["criteria"][0]["off_topic"]
 
 
 def _page_image(text_lines, angle=2.0):
