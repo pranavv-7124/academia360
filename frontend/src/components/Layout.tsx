@@ -80,6 +80,7 @@ function useNavItems(): NavItem[] {
   const role = user?.role;
   const { data: dash } = useQuery({ queryKey: ["dashboard"], queryFn: () => api("/api/dashboard"), enabled: role === "teacher", staleTime: 15000 });
   const { data: admin } = useQuery({ queryKey: ["admin-overview"], queryFn: () => api("/api/admin/overview"), enabled: role === "admin", staleTime: 15000 });
+  const { data: review } = useQuery({ queryKey: ["notes-review"], queryFn: () => api<any[]>("/api/notes/review"), enabled: role === "teacher", staleTime: 15000 });
   const { data: todo } = useQuery({ queryKey: ["todo"], queryFn: () => api("/api/todo"), enabled: role === "student", staleTime: 30000 });
   if (role === "admin") {
     return [
@@ -97,7 +98,7 @@ function useNavItems(): NavItem[] {
       { to: "/", label: "Home", icon: Home, end: true },
       { to: "/classes", label: "Classes", icon: BookOpen },
       { to: "/calendar", label: "Calendar", icon: CalendarDays },
-      { to: "/requests", label: "Requests", icon: Inbox, badge: dash?.teacher?.stats?.pending_requests || 0 },
+      { to: "/requests", label: "Requests", icon: Inbox, badge: (dash?.teacher?.stats?.pending_requests || 0) + (review?.length || 0) },
       { to: "/audit", label: "Ledger", icon: ScrollText },
       { to: "/settings", label: "Settings", icon: Settings },
     ];

@@ -344,3 +344,57 @@ class AuditEntry(Base):
     data: Mapped[dict] = mapped_column(JSON, default=dict)
     prev_hash: Mapped[str] = mapped_column(String(64))
     hash: Mapped[str] = mapped_column(String(64))
+
+
+class Note(TimestampMixin, Base):
+    """Notes shared in a class. Student uploads are screened, then approved by staff before anyone else sees them."""
+    __tablename__ = "notes"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=uid)
+    class_id: Mapped[str] = mapped_column(ForeignKey("classes.id", ondelete="CASCADE"), index=True)
+    uploader_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    topic: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    files: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending | published | rejected | hidden
+    screen: Mapped[dict] = mapped_column(JSON, default=dict)
+    reviewer_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    downloads: Mapped[int] = mapped_column(Integer, default=0)
+    uploader: Mapped[User] = relationship(foreign_keys=[uploader_id])
+
+
+class NoteVote(Base):
+    """'Helpful' marks and reports on a shared note (one of each per person)."""
+    __tablename__ = "note_votes"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=uid)
+    note_id: Mapped[str] = mapped_column(ForeignKey("notes.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(10))  # helpful | report
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    __table_args__ = (UniqueConstraint("note_id", "user_id", "kind"),)
+
+
+class Alert(TimestampMixin, Base):
+    """A class notice from staff, like a WhatsApp announcement, with read receipts."""
+    __tablename__ = "alerts"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=uid)
+    class_id: Mapped[str] = mapped_column(ForeignKey("classes.id", ondelete="CASCADE"), index=True)
+    author_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    kind: Mapped[str] = mapped_column(String(20), default="general")  # general | practical | test | bring | cancelled | room | deadline
+    priority: Mapped[str] = mapped_column(String(10), default="normal")  # normal | important | urgent
+    title: Mapped[str] = mapped_column(String(160))
+    body: Mapped[str] = mapped_column(Text, default="")
+    expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    author: Mapped[User] = relationship()
+
+
+class AlertRead(Base):
+    __tablename__ = "alert_reads"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=uid)
+    alert_id: Mapped[str] = mapped_column(ForeignKey("alerts.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    read_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    __table_args__ = (UniqueConstraint("alert_id", "user_id"),)

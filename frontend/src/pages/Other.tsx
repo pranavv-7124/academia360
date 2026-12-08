@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarX2, CheckCircle2, Download, Inbox, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
+import { NotesReviewQueue } from "../components/Community";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
@@ -27,6 +28,7 @@ export function Requests({ embedded = false }: { embedded?: boolean }) {
   return (
     <div className="space-y-6">
       {!embedded && <h1 className="text-2xl font-bold tracking-tight">{staff ? "Requests" : "My requests"}</h1>}
+      {staff && <NotesReviewQueue />}
       <Tabs value={tab} onChange={setTab} items={[{ value: "pending", label: staff ? "Waiting for you" : "Open" }, { value: "all", label: "All" }]} />
       {items.length === 0 ? <Empty icon={<Inbox className="size-8" />} title={tab === "pending" ? "Nothing waiting" : "No requests yet"}>
         {staff ? "Extension, exemption and re-evaluation requests from students show up here." : "You can request an extension or re-evaluation from any assignment page."}</Empty> : (

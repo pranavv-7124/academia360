@@ -33,10 +33,10 @@ function fresh(): State {
   // Shift every timestamp so the demo is always "today": upcoming deadlines stay upcoming.
   // whole days, so an 11:59 PM deadline stays 11:59 PM
   const shift = Math.round((Date.now() - new Date(data.seeded_at).getTime()) / 86400000) * 86400000;
-  const dt = /^(created_at|updated_at|deadline|opens_at|hard_cutoff|received_at|requested_deadline|granted_deadline|decided_at|released_at|resolved_at|at|verified_at|cgpa_updated_at|expires_at|used_at|ended_at)$/;
+  const dt = /^(created_at|updated_at|deadline|opens_at|hard_cutoff|received_at|requested_deadline|granted_deadline|decided_at|released_at|resolved_at|at|verified_at|cgpa_updated_at|expires_at|used_at|ended_at|read_at)$/;
   for (const rows of Object.values(data.tables)) for (const r of rows) for (const k of Object.keys(r))
     if (dt.test(k) && typeof r[k] === "string") r[k] = new Date(new Date(r[k]).getTime() + shift).toISOString();
-  const st: State = { v: 4, tables: data.tables, files: data.files, secret: uid() + uid() };
+  const st: State = { v: 5, tables: data.tables, files: data.files, secret: uid() + uid() };
   S = st;
   for (const s of T("submissions")) s.signature = sign(s);
   // rebuild the hash chain over the shifted timestamps
@@ -48,7 +48,7 @@ function fresh(): State {
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) { const st = JSON.parse(raw); if (st.v === 4) { S = st; return; } }
+    if (raw) { const st = JSON.parse(raw); if (st.v === 5) { S = st; return; } }
   } catch { /* storage unavailable or corrupt */ }
   S = fresh();
   persist();
@@ -1011,6 +1011,199 @@ on("POST", "/api/classes/:id/announcements", ([id], c) => {
   const r = { id: uid(), class_id: id, assignment_id: null, author_id: u.id, body: c.json.body, is_announcement: true, created_at: iso(now()) };
   T("comments").push(r); notify(studentIds(id), "announcement", `New announcement in ${cl.name}`, String(c.json.body).slice(0, 140), `/classes/${id}`); return { id: r.id };
 });
+/* --- notes exchange and notices: mirrors app/modules/community.py and services/moderation.py --- */
+const NOTE_TYPES = ["pdf", "docx", "pptx", "txt", "md", "png", "jpg", "jpeg"];
+const EXPLICIT = ["porn", "porno", "pornography", "nude", "nudes", "nsfw", "xxx", "sex video", "sexting", "onlyfans", "blowjob", "handjob", "hentai", "camgirl", "escort service"];
+const ABUSIVE = ["kill yourself", "kys", "go die"];
+const PROFANITY = ["fuck", "fucking", "motherfucker", "bitch", "bastard", "slut", "whore", "dickhead", "asshole"];
+const PHONE = /(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)/;
+const SCREEN_PROMPT = `You are screening a file that a college student wants to share with classmates as study notes.
+Classmates of all backgrounds will see it, and teachers will review it.
+Answer with ONLY a JSON object:
+{"verdict": "block" | "flag" | "ok",
+ "categories": [zero or more of "sexual", "nudity", "hate", "harassment", "violence", "self_harm", "drugs", "personal_data", "not_study_material", "spam", "cheating"],
+ "reason": "one short sentence a teacher can act on"}
+Use "block" only for clearly sexual or nude content, hate, harassment, threats, or self-harm content.
+Use "flag" for borderline content, someone's personal data (phone numbers, addresses, ID numbers),
+leaked exam papers or answer keys, advertising, or a file that isn't study material.
+Use "ok" for normal notes, slides, diagrams, handwritten pages, solved examples and summaries.`;
+type Screen = { result: string; reasons: string[]; categories: string[]; checked_by: string[] };
+const ORDER: Row = { clean: 0, flagged: 1, blocked: 2 };
+const newScreen = (): Screen => ({ result: "clean", reasons: [], categories: [], checked_by: [] });
+function raiseTo(s: Screen, level: string, reason: string, ...cats: string[]) {
+  if (ORDER[level] > ORDER[s.result]) s.result = level;
+  if (!s.reasons.includes(reason)) s.reasons.push(reason);
+  for (const c of cats) if (!s.categories.includes(c)) s.categories.push(c);
+}
+const hits = (text: string, terms: string[]) => { const low = text.toLowerCase(); return terms.filter((t) => new RegExp(`(?<![a-z])${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z])`).test(low)); };
+function keywordScreen(s: Screen, text: string) {
+  if (!s.checked_by.includes("keywords")) s.checked_by.push("keywords");
+  let h = hits(text, EXPLICIT); if (h.length) raiseTo(s, "blocked", `Contains sexual or explicit terms (${h.slice(0, 3).join(", ")}).`, "sexual");
+  if (hits(text, ABUSIVE).length) raiseTo(s, "blocked", "Contains abusive language aimed at someone.", "harassment");
+  h = hits(text, PROFANITY); if (h.length) raiseTo(s, "flagged", `Contains profanity (${h.slice(0, 3).join(", ")}).`, "harassment");
+  if (PHONE.test(text)) raiseTo(s, "flagged", "Contains what looks like a phone number.", "personal_data");
+}
+async function screenFile(name: string, text: string, data: Uint8Array, ctype: string): Promise<Screen> {
+  const s = newScreen(); keywordScreen(s, `${name}\n${text}`);
+  const sample = await sampler(); if (!sample) return s;
+  let images: Blob[] = [];
+  const scanned = (text.match(/\w+/g) || []).length < 20;
+  if (scanned && (ctype.startsWith("image/") || ctype === "application/pdf")) {
+    const lim = await sample.limits().catch(() => null);
+    if (lim?.images) images = ctype === "application/pdf" ? await (await import("./extract")).pdfPageImages(data, Math.min(lim.images.maxCount, 3)).catch(() => []) : [await shrink(new Blob([data as BlobPart], { type: ctype }), 1200, 0.85)];
+  }
+  try {
+    const out = await sample.json(`${SCREEN_PROMPT}\n\nFile name: ${name}\nText from the file (may be empty for images or scans):\n"""\n${text.slice(0, 8000)}\n"""`, { images: images.length ? images : undefined, cache: false });
+    s.checked_by.push("ai");
+    const cats = (Array.isArray(out?.categories) ? out.categories : []).filter((c: any) => typeof c === "string");
+    const reason = String(out?.reason || "").trim().slice(0, 300) || "Flagged by the automatic check.";
+    if (out?.verdict === "block") raiseTo(s, "blocked", reason, ...cats); else if (out?.verdict === "flag") raiseTo(s, "flagged", reason, ...cats);
+  } catch { raiseTo(s, "flagged", "The automatic content check couldn't run; check this file by hand."); }
+  return s;
+}
+function mergeScreens(list: Screen[], extra: string): Screen {
+  const t = newScreen(); keywordScreen(t, extra);
+  for (const s of list) { for (const r of s.reasons) raiseTo(t, s.result, r, ...s.categories); t.checked_by = [...new Set([...t.checked_by, ...s.checked_by])].sort(); }
+  return t;
+}
+const isStaffIn = (cid: string, uid_: string) => ["teacher", "ta"].includes(classRole(cid, uid_) || "");
+function noteOut(n: Row, viewer: Row, staff: boolean): Row {
+  const votes = T("note_votes").filter((v) => v.note_id === n.id); const mine = n.uploader_id === viewer.id; const up = get("users", n.uploader_id)!;
+  const o: Row = { id: n.id, class_id: n.class_id, title: n.title, description: n.description, topic: n.topic, status: n.status,
+    files: (n.files || []).map((f: Row) => ({ id: f.id, name: f.name, size: f.size, content_type: f.content_type })),
+    uploader: { id: up.id, name: up.name, is_staff: isStaffIn(n.class_id, up.id) }, created_at: n.created_at, downloads: n.downloads || 0, mine,
+    helpful: votes.filter((v) => v.kind === "helpful").length, i_found_helpful: votes.some((v) => v.kind === "helpful" && v.user_id === viewer.id),
+    i_reported: votes.some((v) => v.kind === "report" && v.user_id === viewer.id) };
+  if (staff || mine) { o.decision_reason = n.decision_reason ?? null; o.decided_at = n.decided_at ?? null; }
+  if (staff) { o.screen = n.screen; o.reports = votes.filter((v) => v.kind === "report").map((v) => ({ reason: v.reason, at: v.created_at })); }
+  else if (mine && n.status === "rejected") o.screen = n.screen?.result === "blocked" ? { result: "blocked", reasons: n.screen.reasons || [] } : null;
+  return o;
+}
+function noteFor(id: string, u: Row): [Row, boolean] {
+  const n = get("notes", id); if (!n) err(404, "Notes not found");
+  const staff = ["teacher", "ta"].includes(requireMember(n!.class_id, u));
+  if (!staff && n!.status !== "published" && n!.uploader_id !== u.id) err(404, "Notes not found");
+  return [n!, staff];
+}
+on("GET", "/api/classes/:id/notes", ([id], c) => { const u = c.u(); const staff = ["teacher", "ta"].includes(requireMember(id, u)); const st = c.query.get("status");
+  return T("notes").filter((n) => n.class_id === id && (staff ? !st || n.status === st : n.status === "published" || n.uploader_id === u.id))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at)).map((n) => noteOut(n, u, staff)); });
+on("POST", "/api/classes/:id/notes", async ([id], c) => {
+  const u = c.u(); const staff = ["teacher", "ta"].includes(requireMember(id, u)); const fm = c.form; if (!fm) err(422, "Send the form as multipart data.");
+  const title = String(fm!.get("title") || "").trim(); reqd(title.length >= 3, "Give the notes a title of at least 3 characters.");
+  const description = String(fm!.get("description") || "").trim().slice(0, 2000); const topic = String(fm!.get("topic") || "").trim().slice(0, 80) || null;
+  const files = fm!.getAll("files").filter((x) => x instanceof File && (x as File).name) as File[];
+  if (files.length < 1 || files.length > 5) err(422, "Attach one to five files.");
+  const checked: [File, Uint8Array, Row][] = [];
+  for (const f of files) {
+    const data = new Uint8Array(await f.arrayBuffer()); const info: Row = inspect(data, f.name, NOTE_TYPES, 5);
+    if (["pdf", "docx", "pptx"].includes(info.ext)) {
+      const ex = await import("./extract");
+      try { info.text = info.ext === "pdf" ? (await ex.pdfText(data)).text : info.ext === "docx" ? await ex.docxText(data) : (await ex.pptxText(data)).text; }
+      catch { err(422, `${f.name}: the file could not be opened.`); }
+    }
+    checked.push([f, data, info]);
+  }
+  const cl = get("classes", id)!; const nid = uid();
+  const n: Row = { id: nid, class_id: id, uploader_id: u.id, title: title.slice(0, 200), description, topic, files: [], status: "pending", screen: {},
+    reviewer_id: null, decision_reason: null, decided_at: null, downloads: 0, created_at: iso(now()), updated_at: iso(now()) };
+  const screens: Screen[] = [];
+  for (const [f, data, info] of checked) {
+    if (!staff) screens.push(await screenFile(f.name, info.text || "", data, info.content_type));
+    const fid = uid(); S.files[`note:${nid}:${fid}`] = b64.enc(data);
+    n.files.push({ id: fid, name: safeName(f.name), size: info.size, content_type: info.content_type, path: `note:${nid}:${fid}`, sha256: info.sha });
+  }
+  if (staff) {
+    Object.assign(n, { status: "published", reviewer_id: u.id, decided_at: iso(now()), screen: { result: "clean", reasons: [], categories: [], checked_by: ["staff upload"] } });
+    notify(studentIds(id), "note.new", `${u.name} shared notes in ${cl.name}: ${n.title}`, n.topic || "", `/classes/${id}?tab=notes`);
+  } else {
+    const r = mergeScreens(screens, `${title}\n${description}`); n.screen = r;
+    if (r.result === "blocked") {
+      Object.assign(n, { status: "rejected", decided_at: iso(now()), decision_reason: "Blocked by the automatic content check: " + r.reasons.join(" ") });
+      for (const f of n.files) delete S.files[f.path];
+      notify(staffIds(id), "note.blocked", `Blocked upload from ${u.name} in ${cl.name}`, r.reasons.join("; ").slice(0, 140), `/classes/${id}?tab=notes`);
+    } else notify(staffIds(id), "note.review", `${r.result === "flagged" ? "Flagged notes" : "Notes"} to review from ${u.name}: ${n.title}`, cl.name, `/classes/${id}?tab=notes`);
+  }
+  T("notes").push(n);
+  audit("note.shared", "note", nid, u.id, { class_id: id, status: n.status, screen: n.screen.result, files: n.files.length });
+  return noteOut(n, u, staff);
+});
+on("GET", "/api/notes/review", (_, c) => { const u = c.u();
+  const cids = new Set(T("class_members").filter((m) => m.user_id === u.id && ["teacher", "ta"].includes(m.role)).map((m) => m.class_id));
+  return T("notes").filter((n) => cids.has(n.class_id) && ["pending", "hidden"].includes(n.status)).sort((a, b) => a.created_at.localeCompare(b.created_at))
+    .map((n) => ({ ...noteOut(n, u, true), class_name: get("classes", n.class_id)?.name })); });
+on("GET", "/api/notes/:id/files/:fid", ([id, fid], c) => { const u = c.u(); const [n, staff] = noteFor(id, u);
+  const f = (n.files || []).find((x: Row) => x.id === fid); if (!f || !S.files[f.path]) err(404, "File not found");
+  if (n.status === "published" && n.uploader_id !== u.id && !staff) n.downloads = (n.downloads || 0) + 1;
+  return file(b64.dec(S.files[f.path]), f.content_type, f.name); });
+on("POST", "/api/notes/:id/helpful", ([id], c) => { const u = c.u(); const [n, staff] = noteFor(id, u);
+  if (n.status !== "published") err(409, "Only published notes can be marked helpful.");
+  const i = T("note_votes").findIndex((v) => v.note_id === id && v.user_id === u.id && v.kind === "helpful");
+  if (i >= 0) T("note_votes").splice(i, 1); else T("note_votes").push({ id: uid(), note_id: id, user_id: u.id, kind: "helpful", reason: null, created_at: iso(now()) });
+  return noteOut(n, u, staff); });
+on("POST", "/api/notes/:id/report", ([id], c) => { const u = c.u(); const [n] = noteFor(id, u); const reason = String(c.json.reason || "").trim();
+  reqd(reason.length >= 3, "Say briefly what's wrong (at least 3 characters).");
+  if (n.uploader_id === u.id) err(422, "You can't report your own notes. Delete them instead.");
+  if (T("note_votes").some((v) => v.note_id === id && v.user_id === u.id && v.kind === "report")) err(409, "You've already reported these notes.");
+  T("note_votes").push({ id: uid(), note_id: id, user_id: u.id, kind: "report", reason: reason.slice(0, 500), created_at: iso(now()) });
+  const reports = T("note_votes").filter((v) => v.note_id === id && v.kind === "report").length;
+  const hidden = n.status === "published" && reports >= 3; if (hidden) n.status = "hidden";
+  notify(staffIds(n.class_id), "note.reported", `Notes reported${hidden ? " and hidden" : ""}: ${n.title}`, reason.slice(0, 140), `/classes/${n.class_id}?tab=notes`);
+  audit("note.reported", "note", id, u.id, { reports, hidden }); return { ok: true, hidden }; });
+on("POST", "/api/notes/:id/decision", ([id], c) => { const u = c.u(); const [n, staff] = noteFor(id, u); if (!staff) err(403, "Only class staff can approve notes");
+  const approve = !!c.json.approve; const reason = String(c.json.reason || "").trim();
+  if (!approve && !reason) err(422, "Give a reason so the student knows what to change.");
+  if (approve && n.status === "rejected" && n.screen?.result === "blocked") err(409, "Blocked uploads can't be published; their files were not kept.");
+  Object.assign(n, { status: approve ? "published" : "rejected", reviewer_id: u.id, decided_at: iso(now()), decision_reason: reason || null });
+  if (approve) S.tables.note_votes = T("note_votes").filter((v) => !(v.note_id === id && v.kind === "report"));
+  const cl = get("classes", n.class_id)!;
+  if (n.uploader_id !== u.id) notify([n.uploader_id], "note.decided", `Your notes “${n.title}” were ${approve ? "published" : "not approved"}`, reason, `/classes/${n.class_id}?tab=notes`);
+  if (approve) notify(studentIds(n.class_id).filter((s) => s !== n.uploader_id), "note.new", `New notes in ${cl.name}: ${n.title}`, `Shared by ${get("users", n.uploader_id)?.name}`, `/classes/${n.class_id}?tab=notes`);
+  audit(approve ? "note.approved" : "note.rejected", "note", id, u.id, { reason: reason || null }); return noteOut(n, u, staff); });
+on("DELETE", "/api/notes/:id", ([id], c) => { const u = c.u(); const [n, staff] = noteFor(id, u);
+  if (!staff && n.uploader_id !== u.id) err(403, "You can only delete your own notes");
+  for (const f of n.files || []) delete S.files[f.path];
+  S.tables.notes = T("notes").filter((x) => x.id !== id); S.tables.note_votes = T("note_votes").filter((v) => v.note_id !== id);
+  audit("note.deleted", "note", id, u.id, { title: n.title }); return { ok: true }; });
+
+const ALERT_KINDS = ["general", "practical", "test", "bring", "cancelled", "room", "deadline"];
+function alertOut(a: Row, viewer: Row, staff: boolean, className?: string): Row {
+  const o: Row = { id: a.id, class_id: a.class_id, kind: a.kind, priority: a.priority, title: a.title, body: a.body, expires_at: a.expires_at ?? null,
+    created_at: a.created_at, author: get("users", a.author_id)?.name, active: !a.expires_at || D(a.expires_at) > now() };
+  if (className) o.class_name = className;
+  const reads = T("alert_reads").filter((r) => r.alert_id === a.id);
+  if (staff) { const st = new Set(studentIds(a.class_id)); o.seen = reads.filter((r) => st.has(r.user_id)).length; o.students = st.size; }
+  else o.seen_by_me = reads.some((r) => r.user_id === viewer.id);
+  return o;
+}
+on("GET", "/api/classes/:id/alerts", ([id], c) => { const u = c.u(); const staff = ["teacher", "ta"].includes(requireMember(id, u));
+  return T("alerts").filter((a) => a.class_id === id).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 100).map((a) => alertOut(a, u, staff)); });
+on("POST", "/api/classes/:id/alerts", ([id], c) => { const u = c.u(); requireStaff(id, u); const b = c.json; const cl = get("classes", id)!;
+  const title = String(b.title || "").trim(); reqd(title.length >= 3 && title.length <= 160, "title: give the notice a title of 3 to 160 characters");
+  const kind = b.kind || "general"; if (!ALERT_KINDS.includes(kind)) err(422, `kind must be one of ${ALERT_KINDS.join(", ")}`);
+  const priority = b.priority || "normal"; if (!["normal", "important", "urgent"].includes(priority)) err(422, "priority must be normal, important or urgent");
+  if (b.expires_at && D(b.expires_at) <= now()) err(422, "Pick a time in the future for the notice to end.");
+  const a = { id: uid(), class_id: id, author_id: u.id, kind, priority, title, body: String(b.body || "").trim().slice(0, 2000),
+    expires_at: b.expires_at ? iso(D(b.expires_at)) : null, created_at: iso(now()), updated_at: iso(now()) };
+  T("alerts").push(a);
+  notify(studentIds(id), "alert", `${priority === "urgent" ? "Urgent: " : priority === "important" ? "Important: " : ""}${title}`, `${cl.name} · ${a.body.slice(0, 120)}`, "/");
+  audit("alert.posted", "alert", a.id, u.id, { class_id: id, priority, kind }); return alertOut(a, u, true); });
+on("DELETE", "/api/alerts/:id", ([id], c) => { const u = c.u(); const a = get("alerts", id); if (!a) err(404, "Notice not found"); requireStaff(a!.class_id, u);
+  S.tables.alerts = T("alerts").filter((x) => x.id !== id); S.tables.alert_reads = T("alert_reads").filter((r) => r.alert_id !== id); return { ok: true }; });
+on("POST", "/api/alerts/:id/seen", ([id], c) => { const u = c.u(); const a = get("alerts", id); if (!a) err(404, "Notice not found"); requireMember(a!.class_id, u);
+  if (!T("alert_reads").some((r) => r.alert_id === id && r.user_id === u.id)) T("alert_reads").push({ id: uid(), alert_id: id, user_id: u.id, read_at: iso(now()) });
+  return { ok: true }; });
+on("GET", "/api/alerts/:id/seen", ([id], c) => { const u = c.u(); const a = get("alerts", id); if (!a) err(404, "Notice not found"); requireStaff(a!.class_id, u);
+  const reads = new Map(T("alert_reads").filter((r) => r.alert_id === id).map((r) => [r.user_id, r.read_at]));
+  return studentIds(a!.class_id).map((s) => get("users", s)!).sort((x, y) => x.name.localeCompare(y.name))
+    .map((p) => ({ id: p.id, name: p.name, roll_number: p.roll_number, seen_at: reads.get(p.id) ?? null })); });
+on("GET", "/api/alerts/active", (_, c) => { const u = c.u();
+  const cids = new Set(T("class_members").filter((m) => m.user_id === u.id && m.role === "student").map((m) => m.class_id));
+  const n = now(); const rank: Row = { urgent: 0, important: 1, normal: 2 };
+  return T("alerts").filter((a) => cids.has(a.class_id) && (a.expires_at ? D(a.expires_at) > n : +n - +D(a.created_at) < 7 * 86400000))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 30).map((a) => alertOut(a, u, false, get("classes", a.class_id)?.name))
+    .sort((a, b) => Number(a.seen_by_me) - Number(b.seen_by_me) || rank[a.priority] - rank[b.priority]); });
+
 on("GET", "/api/classes/:id/analytics", ([id], c) => { requireStaff(id, c.u()); return classAnalytics(id); });
 
 /* --- assignments --- */

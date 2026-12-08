@@ -102,6 +102,25 @@ Each class has submission-rate, punctuality and grading-backlog numbers, and a c
 
 <img src="docs/screenshots/classwork.png" alt="Classwork grouped by unit with assignments and study materials" width="900" />
 
+### 📒 Notes exchange, checked before it's shared
+Students upload their notes (PDF, Word, slides, photos of handwritten pages) for classmates to revise from. Every upload goes through two checks before anyone else sees it:
+
+1. **An automatic content check** reads the file, including scanned pages, and looks for adult, abusive or hateful content, other people's phone numbers and leaked answer keys. Clear-cut cases are blocked and deleted on the spot; borderline ones are flagged with the reason.
+2. **A teacher approves it.** Flagged uploads show the teacher exactly what was found, and a teacher who says no has to tell the student why.
+
+Once published, classmates can search by topic, download, mark notes as *Helpful* and report problems. Three reports hide the notes until a teacher looks again. Teachers can also post their own exam notes, which go live straight away with a Teacher badge.
+
+<img src="docs/screenshots/notes-exchange.png" alt="Notes shared in a class, with a teacher's exam pointers pinned first and helpful counts" width="900" />
+
+<img src="docs/screenshots/notes-review.png" alt="Teacher review queue showing an upload flagged for containing a phone number" width="900" />
+
+### 📣 Class notices with read receipts
+Quick notices, like a class group but official: *practical today, bring your laptops*, *test on Friday*, *lecture cancelled*, *room changed*. Teachers start from one-tap templates, set the priority and how long it stays up, and send it to the whole class. Students see it at the top of their home screen and tap **Got it**; the teacher sees **Seen by 8 of 12** and exactly who hasn't seen it yet.
+
+<img src="docs/screenshots/notices-home.png" alt="Student home with urgent and important notices from two classes" width="900" />
+
+<img src="docs/screenshots/notices-teacher.png" alt="Notice composer with templates, and a sent notice showing how many students have seen it" width="900" />
+
 ### 🎨 Four study-space themes
 **Notebook** (ruled paper and ballpoint blue), **Library** (warm reading room), **Chalkboard** (classroom green with chalk colours) and **Lo-fi night** (late-night desk lamp). Users choose on their first visit, with a live preview, and can switch any time.
 
@@ -119,7 +138,7 @@ Each class has submission-rate, punctuality and grading-backlog numbers, and a c
 | College calendar: holidays and weekends | Closure report (xlsx), CSV export, ZIP of all files | Downloadable PDF receipts |
 | Privacy page and per-person data export | Study material posts with files and links, grouped by topic | To-do, calendar feed, focus timer and streaks |
 |  | Private comments with each student, right in the grading view | Private comments with teachers; download all my data |
-|  | Ask-about-your-classes assistant built on the class records | Announcements, Q&A threads, notifications |
+|  | Ask-about-your-classes assistant built on the class records | Class notices, shared notes, Q&A threads, notifications |
 
 
 Uploads are checked by content, not just by extension: empty, corrupt, mismatched and password-protected files are caught before they count as submitted. Once marks are released, resubmission is locked.

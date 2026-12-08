@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, Copy, Megaphone, Plus, RefreshCw, Upload, UserMinus, Users } from "lucide-react";
+import { BookOpen, Copy, Plus, RefreshCw, Upload, UserMinus, Users } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -7,8 +7,9 @@ import { toast } from "sonner";
 import { Avatar, Button, Empty, ErrorState, Field, Input, Modal, PageLoader, Panel, Section, Select, Stat, StatePill, Tabs, Textarea, cx } from "../components/ui";
 import { api } from "../lib/api";
 import { Classwork } from "../components/Classwork";
+import { NoticesTab, NotesTab } from "../components/Community";
 import { useAuth } from "../lib/auth";
-import { fmtDay, relative } from "../lib/format";
+import { relative } from "../lib/format";
 import { classColor } from "./Dashboard";
 
 export function JoinClassButton() {
@@ -118,7 +119,9 @@ export default function Classes() {
 export function ClassDetail() {
   const { classId } = useParams();
   const [params] = useSearchParams();
-  const [tab, setTab] = useState<"assignments" | "people" | "insights" | "board">(params.get("tab") === "board" ? "board" : "assignments");
+  const TABS = ["assignments", "notes", "notices", "people", "insights"] as const;
+  const want = params.get("tab") === "board" ? "notices" : params.get("tab") === "classwork" ? "assignments" : params.get("tab");
+  const [tab, setTab] = useState<(typeof TABS)[number]>((TABS as readonly string[]).includes(want || "") ? (want as any) : "assignments");
   const q = useQuery({ queryKey: ["class", classId], queryFn: () => api(`/api/classes/${classId}`) });
   const qa = useQuery({ queryKey: ["assignments", classId], queryFn: () => api(`/api/classes/${classId}/assignments`) });
   if (q.isLoading) return <PageLoader />;
@@ -140,13 +143,15 @@ export function ClassDetail() {
       </div>
       <Tabs value={tab} onChange={setTab} items={[
         { value: "assignments", label: "Classwork", count: qa.data?.length },
+        { value: "notes", label: "Notes" },
+        { value: "notices", label: "Notices" },
         ...(staff ? [{ value: "people" as const, label: "People", count: c.student_count }, { value: "insights" as const, label: "Insights" }] : []),
-        { value: "board", label: "Announcements" },
       ]} />
       {tab === "assignments" && <Classwork classId={c.id} staff={staff} q={qa} />}
       {tab === "people" && staff && <People c={c} />}
       {tab === "insights" && staff && <Insights classId={c.id} />}
-      {tab === "board" && <Board classId={c.id} staff={staff} />}
+      {tab === "notes" && <NotesTab classId={c.id} staff={staff} />}
+      {tab === "notices" && <NoticesTab classId={c.id} staff={staff} />}
     </div>
   );
 }
@@ -328,33 +333,6 @@ function Insights({ classId }: { classId: string }) {
           </table>
         </Panel>
       </Section>
-    </div>
-  );
-}
-
-function Board({ classId, staff }: { classId: string; staff: boolean }) {
-  const qc = useQueryClient();
-  const [body, setBody] = useState("");
-  const q = useQuery({ queryKey: ["board", classId], queryFn: () => api(`/api/classes/${classId}/announcements`) });
-  const post = useMutation({
-    mutationFn: () => api(`/api/classes/${classId}/announcements`, { body: { body } }),
-    onSuccess: () => { setBody(""); qc.invalidateQueries({ queryKey: ["board", classId] }); toast.success("Posted to the class"); },
-  });
-  return (
-    <div className="max-w-2xl space-y-5">
-      {staff && (
-        <Panel className="p-4">
-          <Textarea rows={3} placeholder="Write an announcement for the class" value={body} onChange={(e) => setBody(e.target.value)} aria-label="Announcement" />
-          <div className="mt-3 flex justify-end"><Button icon={<Megaphone className="size-4" />} disabled={!body.trim()} loading={post.isPending} onClick={() => post.mutate()}>Post</Button></div>
-        </Panel>
-      )}
-      {q.data?.length === 0 && <Empty title="No announcements yet" />}
-      {q.data?.map((a: any) => (
-        <Panel key={a.id} className="p-4">
-          <div className="flex items-center gap-2 text-[13px] text-muted"><Avatar name={a.author} size={24} /><span className="font-medium text-slate-ink">{a.author}</span><span>{fmtDay(a.created_at)}</span></div>
-          <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{a.body}</p>
-        </Panel>
-      ))}
     </div>
   );
 }

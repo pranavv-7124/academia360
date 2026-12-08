@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { HomeNotices } from "../components/Community";
 import { AlertTriangle, ArrowUpRight, ClipboardCheck, FileText, Inbox, Plus } from "lucide-react";
 import { Link } from "react-router-dom";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -45,6 +46,7 @@ function StudentHome({ d }: { d: any }) {
   const trend = d.graded.map((g: any) => ({ name: fmtDay(g.assignment.deadline), title: g.assignment.title, pct: Math.round((g.final / g.assignment.max_marks) * 100) }));
   return (
     <>
+      <HomeNotices />
       {next ? (
         <div className="relative overflow-hidden rounded-2xl bg-ink-900 px-6 py-7 ring-1 ring-inset ring-white/8 sm:px-8">
           <div className="absolute -right-16 -top-16 size-64 rounded-full border-[28px] border-white/[0.04]" aria-hidden />

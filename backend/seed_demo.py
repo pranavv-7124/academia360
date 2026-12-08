@@ -320,10 +320,9 @@ def main():
                json={"body": "Ma'am, can the proposal include a team of 3?"})
         c.post(f"/api/assignments/{a4['id']}/comments", headers={"Authorization": f"Bearer {T}"},
                json={"body": "Yes, teams of up to 3 are fine. One submission per team member please."})
-        c.post(f"/api/classes/{dbms['id']}/announcements", headers={"Authorization": f"Bearer {T}"},
-               json={"body": "Mini project demos will be held in Lab 2 during the last week of December."})
         clock.freeze(NOW - timedelta(hours=3))
         seed_study(c, T, studs, dbms, os_, a3, a4, b2)
+        seed_community(c, T, studs, dbms, os_)
         seed_verification_queue(studs)
         clock.freeze(None)
         print("Seeded. Admin: admin@demo.edu · Teacher: meera@demo.edu · Student: arjun@demo.edu (password demo1234)")
@@ -353,6 +352,84 @@ def seed_study(c, T, studs, dbms, os_, a3, a4, b2):
         for k in range(mins // 25):
             clock.freeze(base - timedelta(days=day, hours=2 + k))
             c.post("/api/focus", headers=H(arjun["token"]), json={"minutes": 25, "assignment_id": a["id"] if a else None})
+    clock.freeze(base)
+
+
+def seed_community(c, T, studs, dbms, os_):
+    """Shared notes in every state, and a few class notices with some already seen."""
+    H = lambda tok: {"Authorization": f"Bearer {tok}"}  # noqa: E731
+    base = clock.now()
+
+    def share(tok, cls, title, topic, desc, fname, text, hours_ago):
+        clock.freeze(base - timedelta(hours=hours_ago))
+        r = c.post(f"/api/classes/{cls['id']}/notes", headers=H(tok), data={"title": title, "topic": topic, "description": desc},
+                   files=[("files", (fname, pdf(text, title), "application/pdf"))])
+        if r.status_code >= 400:
+            raise SystemExit(f"note {title} -> {r.status_code} {r.text}")
+        return r.json()
+
+    def approve(n, hours_ago):
+        clock.freeze(base - timedelta(hours=hours_ago))
+        c.post(f"/api/notes/{n['id']}/decision", headers=H(T), json={"approve": True})
+
+    teacher_note = share(T, dbms, "Exam pointers: Units 1 to 4", "Exam prep",
+                         "What will definitely come in the end-sem. Practise the starred questions twice.", "dbms-exam-pointers.pdf",
+                         "Unit 1: draw an ER diagram with a weak entity. Unit 2: decompose to BCNF and show it is lossless. "
+                         "Unit 3: write queries with GROUP BY and HAVING, and a correlated subquery. Unit 4: conflict serialisability "
+                         "with a precedence graph, and two-phase locking.", 70)
+    n1 = share(studs[1]["token"], dbms, "Normalisation in one page (handwritten)", "Unit 2: Normalisation",
+               "Scanned from my notebook. Has the 2NF to 3NF example Ma'am did in class.", "normalisation-handwritten.pdf",
+               "Functional dependencies, closure of attributes, candidate keys. 2NF removes partial dependencies; "
+               "3NF removes transitive ones. Worked example: Student(roll, name, course, faculty).", 60)
+    approve(n1, 58)
+    n2 = share(studs[3]["token"], dbms, "SQL joins cheat sheet", "Unit 3: SQL", "Inner, left, right, full and self joins with tiny examples.",
+               "sql-joins.pdf", "INNER JOIN keeps matching rows. LEFT JOIN keeps every row from the left table. "
+               "A self join compares rows of the same table, e.g. employees and their managers.", 40)
+    approve(n2, 39)
+    n3 = share(studs[4]["token"], os_, "Round Robin worked examples", "Unit 2: Process scheduling",
+               "Gantt charts for quantum 2 and 4, with average waiting time.", "round-robin.pdf",
+               "Processes P1 to P4 with burst times 5, 3, 1, 2. Quantum 2: average waiting time 4.75 ms.", 30)
+    approve(n3, 29)
+    share(studs[5]["token"], dbms, "Transactions and ACID summary", "Unit 4: Transactions",
+          "My summary of the ACID lecture plus the schedule examples.", "acid-summary.pdf",
+          "Atomicity, consistency, isolation, durability. Serial and serialisable schedules. Conflict pairs: read-write, "
+          "write-read, write-write on the same item.", 5)
+    share(studs[6]["token"], dbms, "Previous year paper answers", "Exam prep",
+          "Answers to the 2025 paper. WhatsApp me on 9876501234 for the full set.", "pyq-answers.pdf",
+          "Q1 ER diagram for a hospital. Q2 normalise to 3NF. Q3 SQL queries on the Sailors database.", 3)
+    for k, s in enumerate(studs[:9]):  # some downloads and helpful votes
+        clock.freeze(base - timedelta(hours=20 - k))
+        for n in (teacher_note, n1, n2):
+            if (k + len(n["title"])) % 3:
+                c.get(f"/api/notes/{n['id']}/files/{n['files'][0]['id']}", headers=H(s["token"]))
+                if k % 2 == 0 and s is not studs[1] and s is not studs[3]:
+                    c.post(f"/api/notes/{n['id']}/helpful", headers=H(s["token"]))
+
+    def notice(cls, hours_ago, **body):
+        clock.freeze(base - timedelta(hours=hours_ago))
+        r = c.post(f"/api/classes/{cls['id']}/alerts", headers=H(T), json=body)
+        if r.status_code >= 400:
+            raise SystemExit(f"notice -> {r.status_code} {r.text}")
+        return r.json()
+
+    ist = timedelta(hours=5, minutes=30)  # the practical ends at midnight, India time
+    end_of_day = (datetime.combine((NOW + ist).date(), datetime.max.time().replace(microsecond=0), tzinfo=timezone.utc) - ist).isoformat()
+    lab = notice(dbms, 2, kind="practical", priority="urgent", title="Practical today in Lab 2 at 2:30 pm",
+                 body="SQL lab practical. Bring your laptops fully charged with MySQL Workbench installed. Attendance will be taken.",
+                 expires_at=end_of_day)
+    quiz = notice(os_, 20, kind="test", priority="important", title="Unit test on Friday: Process scheduling",
+                  body="20 marks, 30 minutes. FCFS, SJF, Round Robin and priority scheduling. Calculators allowed.",
+                  expires_at=(NOW + timedelta(days=3)).isoformat())
+    notice(dbms, 26, kind="general", title="Mini project demos in the last week of December",
+           body="Demos will be held in Lab 2. Each team gets 10 minutes. A sign-up sheet will be shared next week.")
+    notice(dbms, 120, kind="room", title="Thursday's lecture moved to Room 304",
+           body="Lab 2 is booked for the hackathon.")
+    for k, s in enumerate(studs):
+        clock.freeze(base - timedelta(hours=1, minutes=k))
+        if k and k % 3:
+            c.post(f"/api/alerts/{lab['id']}/seen", headers=H(s["token"]))
+        if k < 8 and k % 2:
+            c.post(f"/api/alerts/{quiz['id']}/seen", headers=H(s["token"]))
     clock.freeze(base)
 
 

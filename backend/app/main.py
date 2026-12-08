@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from app.core import clock
 from app.core.config import get_settings
 from app.core.db import Base, engine
-from app.modules import admin, assignments, auth, study, classes, extensions, grading, misc, reports, submissions
+from app.modules import admin, assignments, auth, community, study, classes, extensions, grading, misc, reports, submissions
 
 log = logging.getLogger("academia360")
 settings = get_settings()
@@ -50,7 +50,7 @@ async def unhandled(request: Request, exc: Exception):
     return JSONResponse({"detail": "Something went wrong on our side. The error has been logged."}, status_code=500)
 
 
-for r in (auth, admin, study, classes, assignments, submissions, grading, extensions, reports, misc):
+for r in (auth, admin, study, community, classes, assignments, submissions, grading, extensions, reports, misc):
     app.include_router(r.router)
 
 
