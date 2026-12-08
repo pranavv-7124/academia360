@@ -18,10 +18,17 @@ function load() {
     const tf = faceapi.tf as any;
     try { await tf.setBackend("webgl"); } catch { await tf.setBackend("cpu"); }
     await tf.ready();
+    const loadNet = async (net: { loadFromWeightMap: (m: any) => void }, name: string) => {
+      const res = await fetch(base + name + ".json");
+      if (!res.ok) throw new Error(`Face model ${name} could not be loaded`);
+      const { weights, data } = await res.json();
+      const bin = Uint8Array.from(atob(data), (ch) => ch.charCodeAt(0));
+      net.loadFromWeightMap(tf.io.decodeWeights(bin.buffer, weights));
+    };
     await Promise.all([
-      faceapi.nets.ssdMobilenetv1.loadFromUri(base),
-      faceapi.nets.faceLandmark68Net.loadFromUri(base),
-      faceapi.nets.faceRecognitionNet.loadFromUri(base),
+      loadNet(faceapi.nets.ssdMobilenetv1, "ssd_mobilenetv1_model"),
+      loadNet(faceapi.nets.faceLandmark68Net, "face_landmark_68_model"),
+      loadNet(faceapi.nets.faceRecognitionNet, "face_recognition_model"),
     ]);
   })();
   return ready;
