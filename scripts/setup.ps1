@@ -60,6 +60,19 @@ if ($blocked -contains "sqlalchemy") {
     $results = & $venvPy scripts\check_libs.py
     $blocked = @($results | Where-Object { $_ -like "blocked *" } | ForEach-Object { ($_ -split " ")[1] })
 }
+# Smart App Control mostly blocks brand-new files; older, widely used releases are usually allowed
+$fallbacks = @{ "pandas" = @("2.3.3", "2.2.3") }
+foreach ($lib in @($fallbacks.Keys)) {
+    if ($blocked -notcontains $lib) { continue }
+    foreach ($v in $fallbacks[$lib]) {
+        Ok "Windows blocked $lib; trying the widely used version $v"
+        & $venvPy -m pip install --force-reinstall --no-deps --quiet "$lib==$v"
+        $one = & $venvPy scripts\check_libs.py $lib
+        if ($one -like "ok *") { Ok "$lib $v loads"; break }
+    }
+}
+$results = & $venvPy scripts\check_libs.py
+$blocked = @($results | Where-Object { $_ -like "blocked *" } | ForEach-Object { ($_ -split " ")[1] })
 $results | ForEach-Object { if ($_ -like "ok *") { Ok $_ } else { Warn $_ } }
 if ($blocked.Count -gt 0) {
     Warn ""
