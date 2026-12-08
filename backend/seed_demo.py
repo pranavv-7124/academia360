@@ -9,6 +9,7 @@ Accounts are created as already verified (as if they had passed the ID card and 
 plus a few people waiting in the admin's verification queue.
 """
 import io
+import os
 import random
 import sys
 from datetime import datetime, timedelta, timezone
@@ -28,7 +29,23 @@ from app.models import StaffInvite, VerificationAttempt, VerificationRequest  # 
 from app.services import accounts, audit  # noqa: E402
 from demo_identity import id_card_png, camera_png  # noqa: E402
 
-COLLEGE = "Deccan Institute of Technology"
+# The college the demo data belongs to. DEMO_COLLEGE=mitadt (the default) or fictional.
+PROFILES = {
+    "mitadt": dict(name="MIT Art, Design and Technology University", short="MIT ADT",
+                   aliases=["MIT ADT University", "MIT-ADT University", "MIT Art Design and Technology University",
+                            "MIT Art, Design & Technology University", "MIT Art Design & Technology University, Pune"],
+                   roll="ADT23SOCB{:04d}", staff="ADT-F-{}", admin_id="ADT-A-001",
+                   programme="B.Tech Computer Science and Engineering", short_programme="B.Tech CSE",
+                   department="MIT School of Computing", other_department="MIT School of Engineering"),
+    "fictional": dict(name="Deccan Institute of Technology", short="DIT", aliases=["DIT Pune", "Deccan Inst. of Technology"],
+                      roll="DIT23CE{:03d}", staff="DIT-F-{}", admin_id="DIT-A-001",
+                      programme="B.Tech Computer Engineering", short_programme="B.Tech Computer Engg.",
+                      department="Computer Engineering", other_department="Information Technology"),
+}
+P = PROFILES[os.environ.get("DEMO_COLLEGE", "mitadt")]
+COLLEGE = P["name"]
+ROLL = P["roll"].format
+STAFF = P["staff"].format
 
 random.seed(7)
 PW = "demo1234"
@@ -133,25 +150,25 @@ def main():
 
         clock.freeze(NOW - timedelta(days=40))
         with SessionLocal() as db:
-            ws = accounts.ensure_institution(db, COLLEGE, short_name="DIT", email_domains=["demo.edu"],
-                                             name_aliases=["DIT Pune", "Deccan Inst. of Technology"])
+            ws = accounts.ensure_institution(db, COLLEGE, short_name=P["short"], email_domains=["demo.edu"],
+                                             name_aliases=P["aliases"])
             def person(name, email, role, **f):
                 u = accounts.create_user(db, name=name, email=email, password=PW, role=role, workspace_id=ws.id, **f)
                 audit.record(db, action="user.verified", entity="user", entity_id=u.id, actor_id=u.id, workspace_id=ws.id,
                              data={"role": role, "kind": "seed", "outcome": "pass"})
                 return {"token": create_token(u.id), "user": {"id": u.id, "name": u.name, "roll_number": u.roll_number}}
-            admin = person("Shalini Desai", "admin@demo.edu", "admin", designation="Registrar", roll_number="DIT-A-001")
-            t = person("Dr. Meera Iyer", "meera@demo.edu", "teacher", roll_number="DIT-F-1042",
-                       department="Computer Engineering", designation="Associate Professor")
+            admin = person("Shalini Desai", "admin@demo.edu", "admin", designation="Registrar", roll_number=P["admin_id"])
+            t = person("Dr. Meera Iyer", "meera@demo.edu", "teacher", roll_number=STAFF(1042),
+                       department=P["department"], designation="Associate Professor")
             studs = []
             cg = random.Random(3)
             for i, (name, handle) in enumerate(STUDENTS):
-                studs.append(person(name, f"{handle}@demo.edu", "student", roll_number=f"DIT23CE{i + 1:03d}",
-                                    programme="B.Tech Computer Engineering", department="Computer Engineering",
+                studs.append(person(name, f"{handle}@demo.edu", "student", roll_number=ROLL(i + 1),
+                                    programme=P["programme"], department=P["department"],
                                     year_of_study=3, semester=5, division="A" if i % 2 == 0 else "B",
                                     cgpa=8.42 if i == 0 else round(cg.uniform(6.6, 9.5), 2), cgpa_updated_at=clock.now()))
-            person("Prof. Ravi Kumar", "ravi@demo.edu", "teacher", roll_number="DIT-F-1187",
-                   department="Computer Engineering", designation="Assistant Professor")
+            person("Prof. Ravi Kumar", "ravi@demo.edu", "teacher", roll_number=STAFF(1187),
+                   department=P["department"], designation="Assistant Professor")
             db.commit()
             ADMIN = admin["token"]
         T = t["token"]
@@ -315,37 +332,37 @@ def seed_verification_queue(studs):
         ws = accounts.institution(db)
         admins = [u for u in db.query(app_models().User).filter_by(role="admin")]
         cases = [
-            ("Tanvi Joshi", "tanvi@demo.edu", "student", "DIT23CE041", "student_signup",
-             {"programme": "B.Tech Computer Engineering", "department": "Computer Engineering", "year_of_study": 3, "semester": 5},
-             {"institution": COLLEGE, "name": "JOSHI TANVI MILIND", "id_number": "DIT23CE041", "programme": "B.Tech Computer Engg.",
+            ("Tanvi Joshi", "tanvi@demo.edu", "student", ROLL(41), "student_signup",
+             {"programme": P["programme"], "department": P["department"], "year_of_study": 3, "semester": 5},
+             {"institution": COLLEGE, "name": "JOSHI TANVI MILIND", "id_number": ROLL(41), "programme": P["short_programme"],
               "valid_until": "2027-06-30", "card_type": "student", "legibility": "clear"},
              [chk("card", "College ID card", "pass", "A college ID card was found."),
               chk("institution", "College", "pass", f"Card is from {COLLEGE}."),
-              chk("id_number", "ID number", "pass", "DIT23CE041 matches what you entered."),
+              chk("id_number", "ID number", "pass", f"{ROLL(41)} matches what you entered."),
               chk("name", "Name", "review", "The card says “JOSHI TANVI MILIND”, which only partly matches “Tanvi Joshi”."),
               chk("face", "Face match", "pass", "Your face matches the photo on the card."),
               chk("liveness", "Liveness", "pass", "You followed the head-turn prompt."),
               chk("duplicate", "One account per person", "pass", "No other account has this face.")], 0.71, None),
-            ("Rahul Verma", "rahul.v@demo.edu", "student", "DIT23CE052", "student_signup",
-             {"programme": "B.Tech Computer Engineering", "department": "Computer Engineering", "year_of_study": 3, "semester": 5},
-             {"institution": COLLEGE, "name": "RAHUL VERMA", "id_number": "DIT23CE052", "programme": "B.Tech Computer Engg.",
+            ("Rahul Verma", "rahul.v@demo.edu", "student", ROLL(52), "student_signup",
+             {"programme": P["programme"], "department": P["department"], "year_of_study": 3, "semester": 5},
+             {"institution": COLLEGE, "name": "RAHUL VERMA", "id_number": ROLL(52), "programme": P["short_programme"],
               "valid_until": "2027-06-30", "card_type": "student", "legibility": "clear"},
              [chk("card", "College ID card", "pass", "A college ID card was found."),
               chk("institution", "College", "pass", f"Card is from {COLLEGE}."),
-              chk("id_number", "ID number", "pass", "DIT23CE052 matches what you entered."),
+              chk("id_number", "ID number", "pass", f"{ROLL(52)} matches what you entered."),
               chk("name", "Name", "pass", "“RAHUL VERMA” matches."),
               chk("face", "Face match", "pass", "Your face matches the photo on the card."),
               chk("liveness", "Liveness", "pass", "You followed the head-turn prompt."),
               chk("duplicate", "One account per person", "review",
                   "This face is very similar to an existing account. An admin will check it isn't a second account.")],
              0.66, studs[4]["user"]["id"]),
-            ("Prof. Anil Shetty", "anil.shetty@demo.edu", "teacher", "DIT-F-1230", "teacher_request",
-             {"department": "Information Technology", "designation": "Assistant Professor"},
-             {"institution": COLLEGE, "name": "PROF. ANIL SHETTY", "id_number": "DIT-F-1230", "department": "Information Technology",
+            ("Prof. Anil Shetty", "anil.shetty@demo.edu", "teacher", STAFF(1230), "teacher_request",
+             {"department": P["other_department"], "designation": "Assistant Professor"},
+             {"institution": COLLEGE, "name": "PROF. ANIL SHETTY", "id_number": STAFF(1230), "department": P["other_department"],
               "card_type": "staff", "legibility": "clear"},
              [chk("card", "College ID card", "pass", "A college ID card was found."),
               chk("institution", "College", "pass", f"Card is from {COLLEGE}."),
-              chk("id_number", "ID number", "pass", "DIT-F-1230 matches what you entered."),
+              chk("id_number", "ID number", "pass", f"{STAFF(1230)} matches what you entered."),
               chk("name", "Name", "pass", "“PROF. ANIL SHETTY” matches."),
               chk("face", "Face match", "pass", "Your face matches the photo on the card."),
               chk("liveness", "Liveness", "pass", "You followed the head-turn prompt."),
@@ -361,17 +378,17 @@ def seed_verification_queue(studs):
                                               "face_score": score, "liveness": 0.21, "duplicate_of": dup})
             db.add(req)
             db.flush()
-            card = id_card_png(COLLEGE, extracted["name"], roll, extracted.get("programme") or extracted.get("department"),
+            card = id_card_png(extracted["name"], roll, extracted.get("programme") or extracted.get("department"),
                                staff=role == "teacher", valid=extracted.get("valid_until"))
             accounts.save_identity_files(req, card, ".png", [camera_png(0), camera_png(1)])
             audit.record(db, action="user.verification_requested", entity="user", entity_id=u.id, actor_id=u.id,
                          workspace_id=ws.id, data={"role": role, "kind": kind, "outcome": outcome, "face_score": score})
         raw, hashed = accounts.new_token()
-        db.add(StaffInvite(workspace_id=ws.id, email="pooja.nair@demo.edu", name="Dr. Pooja Nair", employee_id="DIT-F-1301",
+        db.add(StaffInvite(workspace_id=ws.id, email="pooja.nair@demo.edu", name="Dr. Pooja Nair", employee_id=STAFF(1301),
                            department="Electronics", designation="Professor", token_hash=hashed,
                            expires_at=clock.now() + timedelta(days=6), created_by=admins[0].id))
-        for email, roll, summary in [("fake.student@gmail.com", "DIT23CE999", "The card shows DIT23CE014, but you entered DIT23CE999."),
-                                     ("x.user@demo.edu", "DIT23CE007", "Your face doesn't match the photo on the ID card.")]:
+        for email, roll, summary in [("fake.student@gmail.com", ROLL(999), f"The card shows {ROLL(14)}, but you entered {ROLL(999)}."),
+                                     ("x.user@demo.edu", ROLL(7), "Your face doesn't match the photo on the ID card.")]:
             db.add(VerificationAttempt(workspace_id=ws.id, email=email, roll_number=roll, outcome="failed", summary=summary))
         db.commit()
 

@@ -211,23 +211,32 @@ async def _verify_and_create(request: Request, db: Session, *, kind: str, role: 
     return _session(user, verification={"status": req.status, "report": req.report})
 
 
-def _institution_or_404(db: Session, institution_id: str) -> Workspace:
-    ws = accounts.institution(db, institution_id)
-    if not ws:
-        raise HTTPException(404, "College not found")
-    return ws
+def _institution_or_404(db: Session, institution_id: str | None, institution_name: str | None = None) -> Workspace:
+    """Find the college by id, or by the name the person typed (matched against the name and its other spellings)."""
+    if institution_id:
+        ws = accounts.institution(db, institution_id)
+        if ws:
+            return ws
+    typed = (institution_name or "").strip()
+    if typed:
+        for ws in db.execute(select(Workspace).where(Workspace.kind == "institution")).scalars():
+            if identity.institution_matches(typed, accounts.institution_names(ws)):
+                return ws
+        raise HTTPException(404, f"“{typed}” isn't on Academia 360 yet. Ask your college office to set it up, or check the spelling.")
+    raise HTTPException(422, "Enter your college name.")
 
 
 @router.post("/api/auth/signup/student")
 async def signup_student(request: Request, db: Session = Depends(get_db),
-                         institution_id: str = Form(...), name: str = Form(..., min_length=2, max_length=120),
+                         institution_id: str | None = Form(None), institution_name: str | None = Form(None, max_length=200),
+                         name: str = Form(..., min_length=2, max_length=120),
                          email: EmailStr = Form(...), password: str = Form(..., max_length=128),
                          roll_number: str = Form(..., min_length=3, max_length=50),
                          programme: str = Form(..., max_length=160), department: str | None = Form(None),
                          year_of_study: int = Form(..., ge=1, le=6), division: str | None = Form(None),
                          consent: bool = Form(False), live: bool = Form(False),
                          id_card: UploadFile = File(...), frames: list[UploadFile] = File(...)):
-    ws = _institution_or_404(db, institution_id)
+    ws = _institution_or_404(db, institution_id, institution_name)
     fields = {"programme": programme.strip(), "department": (department or "").strip() or None,
               "year_of_study": year_of_study, "semester": year_of_study * 2 - 1,
               "division": (division or "").strip().upper() or None}
@@ -239,6 +248,7 @@ async def signup_student(request: Request, db: Session = Depends(get_db),
 @router.post("/api/auth/signup/teacher")
 async def signup_teacher(request: Request, db: Session = Depends(get_db),
                          invite_token: str | None = Form(None), institution_id: str | None = Form(None),
+                         institution_name: str | None = Form(None, max_length=200),
                          name: str = Form(..., min_length=2, max_length=120), email: EmailStr = Form(...),
                          password: str = Form(..., max_length=128), employee_id: str = Form(..., min_length=2, max_length=50),
                          department: str = Form(..., max_length=160), designation: str = Form(..., max_length=120),
@@ -253,9 +263,7 @@ async def signup_teacher(request: Request, db: Session = Depends(get_db),
         if invite.employee_id and employee_id.strip().upper() != invite.employee_id.strip().upper():
             raise HTTPException(422, "The employee ID doesn't match the one on your invite.")
     else:
-        if not institution_id:
-            raise HTTPException(422, "Choose your college.")
-        ws = _institution_or_404(db, institution_id)
+        ws = _institution_or_404(db, institution_id, institution_name)
     fields = {"department": department.strip(), "designation": designation.strip()}
     return await _verify_and_create(request, db, kind="teacher_invite" if invite else "teacher_request",
                                     role=invite.role if invite else "teacher", ws=ws, name=name, email=email,

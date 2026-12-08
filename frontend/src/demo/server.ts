@@ -650,10 +650,19 @@ async function verifyAndCreate(c: Ctx, kind: string, role: string, ws: Row, f: R
 }
 
 const institution = (id?: string | null) => T("workspaces").find((w) => w.kind === "institution" && (!id || w.id === id));
+/** By id, or by the name the person typed (matched against the college's name and other spellings). */
+function collegeFrom(fm: FormData) {
+  const id = String(fm.get("institution_id") || ""); const typed = String(fm.get("institution_name") || "").trim();
+  if (id) { const ws = institution(id); if (ws) return ws; }
+  if (!typed) err(422, "Enter your college name.");
+  const ws = T("workspaces").find((w) => w.kind === "institution" && institutionMatches(typed, institutionNames(w)));
+  if (!ws) err(404, `“${typed}” isn't on Academia 360 yet. Ask your college office to set it up, or check the spelling.`);
+  return ws!;
+}
 on("GET", "/api/institutions", () => T("workspaces").filter((w) => w.kind === "institution").map((w) => ({ id: w.id, name: w.name, short_name: w.short_name, email_domains: w.email_domains || [], require_college_email: !!w.require_college_email })));
 on("POST", "/api/auth/signup/student", async (_, c) => {
   const fm = c.form; if (!fm) err(422, "Send the form as multipart data.");
-  const ws = institution(String(fm!.get("institution_id") || "")); if (!ws) err(404, "College not found");
+  const ws = collegeFrom(fm!);
   const year = num(fm!.get("year_of_study"), 1); reqd(year >= 1 && year <= 6, "year: must be 1 to 6");
   reqd(String(fm!.get("programme") || "").trim(), "programme: Field required");
   const fields = { programme: String(fm!.get("programme")).trim(), department: String(fm!.get("department") || "").trim() || null, year_of_study: year, semester: year * 2 - 1,
@@ -677,7 +686,7 @@ on("POST", "/api/auth/signup/teacher", async (_, c) => {
     inv = validInvite(token); ws = get("workspaces", inv.workspace_id);
     if (email !== inv.email) err(422, `This invite is for ${inv.email}. Use that email address.`);
     if (inv.employee_id && emp !== String(inv.employee_id).toUpperCase()) err(422, "The employee ID doesn't match the one on your invite.");
-  } else { ws = institution(String(fm!.get("institution_id") || "")); if (!ws) err(422, "Choose your college."); }
+  } else ws = collegeFrom(fm!);
   const fields = { department: String(fm!.get("department") || "").trim(), designation: String(fm!.get("designation") || "").trim(), programme: null, year_of_study: null, semester: null, division: null };
   return verifyAndCreate(c, inv ? "teacher_invite" : "teacher_request", inv?.role || "teacher", ws!, { name: fm!.get("name"), email, roll: emp, fields }, inv);
 });

@@ -190,7 +190,7 @@ export default function SignupPage({ kind: initialKind }: { kind?: Kind }) {
   const invite = useQuery({ queryKey: ["invite", token], queryFn: () => api(`/api/auth/invite/${token}`), enabled: !!token, retry: false });
 
   const [step, setStep] = useState(0);
-  const [f, setF] = useState({ institution_id: "", name: "", email: "", password: "", roll_number: "", programme: "", department: "",
+  const [f, setF] = useState({ institution_id: "", institution_name: "", name: "", email: "", password: "", roll_number: "", programme: "", department: "",
     year_of_study: "1", division: "", designation: "" });
   const [card, setCard] = useState<Shot | null>(null);
   const [shots, setShots] = useState<Shot[]>([]);
@@ -203,7 +203,7 @@ export default function SignupPage({ kind: initialKind }: { kind?: Kind }) {
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
 
   useEffect(() => {
-    if (colleges.length === 1 && !f.institution_id) setF((x) => ({ ...x, institution_id: colleges[0].id }));
+    if (colleges.length === 1 && !f.institution_id && !f.institution_name) setF((x) => ({ ...x, institution_id: colleges[0].id, institution_name: colleges[0].name }));
   }, [colleges, f.institution_id]);
   useEffect(() => {
     const i = invite.data;
@@ -234,9 +234,9 @@ export default function SignupPage({ kind: initialKind }: { kind?: Kind }) {
     const fd = new FormData();
     const fields: Record<string, string> = teacher
       ? { name: f.name, email: f.email, password: f.password, employee_id: f.roll_number, department: f.department, designation: f.designation }
-      : { institution_id: f.institution_id, name: f.name, email: f.email, password: f.password, roll_number: f.roll_number, programme: f.programme,
+      : { institution_id: f.institution_id, institution_name: f.institution_id ? "" : f.institution_name, name: f.name, email: f.email, password: f.password, roll_number: f.roll_number, programme: f.programme,
           department: f.department, year_of_study: f.year_of_study, division: f.division };
-    if (kind === "teacher-request") fields.institution_id = f.institution_id;
+    if (kind === "teacher-request") { fields.institution_id = f.institution_id; if (!f.institution_id) fields.institution_name = f.institution_name; }
     if (token) fields.invite_token = token;
     Object.entries(fields).forEach(([k, v]) => v && fd.append(k, v));
     fd.append("consent", String(consent));
@@ -282,11 +282,14 @@ export default function SignupPage({ kind: initialKind }: { kind?: Kind }) {
           {step === 0 && (
             <form onSubmit={nextFromDetails} className="space-y-4">
               {!token && (
-                <Field label="College">
-                  <Select required value={f.institution_id} onChange={set("institution_id")}>
-                    <option value="">Choose your college</option>
-                    {colleges.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                  </Select>
+                <Field label="College" hint="Start typing and pick it from the list, or type it exactly as your ID card shows it.">
+                  <Input required list="colleges" value={f.institution_name} autoComplete="organization" placeholder="MIT Art, Design and Technology University"
+                    onChange={(e) => {
+                      const typed = e.target.value;
+                      const hit = colleges.find((c) => [c.name, c.short_name].filter(Boolean).some((n: string) => n.toLowerCase() === typed.trim().toLowerCase()));
+                      setF({ ...f, institution_name: typed, institution_id: hit?.id || "" });
+                    }} />
+                  <datalist id="colleges">{colleges.map((c) => <option key={c.id} value={c.name} />)}</datalist>
                 </Field>
               )}
               <Field label="Full name" hint="Exactly as printed on your ID card."><Input required minLength={2} value={f.name} onChange={set("name")} autoComplete="name" /></Field>

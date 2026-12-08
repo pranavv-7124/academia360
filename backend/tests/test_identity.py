@@ -52,7 +52,7 @@ def card(key, **over):
 
 def signup(client, *, key, person, card_person=None, path="student", **fields):
     inst = client.get("/api/institutions").json()[0]["id"]
-    data = {"institution_id": inst, "name": "Neha Kulkarni", "email": f"{person}@college.edu", "password": "secret-pass-1",
+    data = {"institution_id": fields.pop("institution_id", inst), "name": "Neha Kulkarni", "email": f"{person}@college.edu", "password": "secret-pass-1",
             "roll_number": "1RV22CS050", "programme": "B.E. Computer Science", "year_of_study": "3",
             "consent": "true", "live": "true", **fields}
     data = {k: v for k, v in data.items() if v is not None}
@@ -272,3 +272,15 @@ def test_real_face_models_reject_photos_without_faces():
     assert r.checks[0].key == "card_photo" and r.checks[0].result == "fail"
     with pytest.raises(faces.FaceError):
         faces.one_face(b"not an image", "selfie")
+
+
+def test_college_can_be_typed_instead_of_picked(client):
+    card("typed", name="Om Patil", id_number="1RV22CS095")
+    inst = client.get("/api/institutions").json()[0]["id"]
+    r = signup(client, key="typed", person="om", name="Om Patil", roll_number="1RV22CS095", institution_id=None,
+               institution_name="rv college of engineering")
+    assert r.status_code == 200, r.text
+    r = signup(client, key="typed", person="om2", name="Om Patil", roll_number="1RV22CS096", institution_id=None,
+               institution_name="Some Unknown College")
+    assert r.status_code == 404 and "isn't on Academia 360 yet" in r.json()["detail"]
+    assert inst
