@@ -15,7 +15,9 @@ An assignment platform for colleges that settles the two arguments every teacher
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_v4-06B6D4?logo=tailwindcss&logoColor=white)
 ![OpenCV](https://img.shields.io/badge/OpenCV-5C3EE8?logo=opencv&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-59_passing-2ea44f)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-66_passing-2ea44f)
 
 <img src="docs/screenshots/landing.png" alt="Academia 360 landing page" width="900" />
 
@@ -85,10 +87,25 @@ Each class has submission-rate, punctuality and grading-backlog numbers, and a c
 
 <img src="docs/screenshots/class-insights.png" alt="Class insights with submission timing chart" width="900" />
 
-### 🎨 Four themes
-Classic, Midnight, Aurora and Graphite. Users choose one on their first visit, with a live preview, and can switch any time.
+### 📚 Built for how students actually study
+- **To-do** lists everything due across every class, split into *Assigned*, *Missing* and *Done*, with extension and re-evaluation requests alongside.
+- **Calendar** shows deadlines, including your personal extensions, and college holidays. Subscribe from Google, Apple or Outlook Calendar and get a reminder the day before.
+- **Focus mode** is a Pomodoro timer (25/5, 50/10 or 15/3) linked to an assignment. Finished blocks are logged, so you can see study time per day, per assignment, and your streak. The timer keeps running while you move around the app.
+- **Classwork by topic**: assignments and study material (notes, slides, links) are grouped into units, like a course outline.
+- **Private comments** between a student and the class teachers on any assignment, separate from the class Q&A.
 
-<img src="docs/screenshots/themes.png" alt="Theme picker with four themes" width="900" />
+<img src="docs/screenshots/todo.png" alt="To-do list grouped by due date" width="900" />
+
+<img src="docs/screenshots/calendar.png" alt="Month calendar of deadlines and holidays in the Library theme" width="900" />
+
+<img src="docs/screenshots/focus.png" alt="Focus timer running with weekly study minutes and streak, in the Lo-fi night theme" width="900" />
+
+<img src="docs/screenshots/classwork.png" alt="Classwork grouped by unit with assignments and study materials" width="900" />
+
+### 🎨 Four study-space themes
+**Notebook** (ruled paper and ballpoint blue), **Library** (warm reading room), **Chalkboard** (classroom green with chalk colours) and **Lo-fi night** (late-night desk lamp). Users choose on their first visit, with a live preview, and can switch any time.
+
+<img src="docs/screenshots/themes.png" alt="Theme picker with the four themes" width="900" />
 
 ## Everything else it does
 
@@ -100,6 +117,8 @@ Classic, Midnight, Aurora and Graphite. Users choose one on their first visit, w
 | Suspend accounts; see blocked sign-up attempts | Extension and exemption requests in one inbox | Request an extension or a re-evaluation |
 | College email domains, auto-approval and image-retention rules | Similarity check that shows the matching passages | What-if simulator and score trend |
 | College calendar: holidays and weekends | Closure report (xlsx), CSV export, ZIP of all files | Downloadable PDF receipts |
+| Privacy page and per-person data export | Study material posts with files and links, grouped by topic | To-do, calendar feed, focus timer and streaks |
+|  | Private comments with each student, right in the grading view | Private comments with teachers; download all my data |
 |  | Ask-about-your-classes assistant built on the class records | Announcements, Q&A threads, notifications |
 
 
@@ -115,28 +134,30 @@ flowchart LR
   API --> AU["Trust ledger<br/>hash-chained audit log"]
   API --> GS["GradeSense<br/>AI rubric marking"]
   API --> ID["Identity checks<br/>ID card reading, YuNet + SFace faces"]
-  API --> DB[("SQLAlchemy<br/>SQLite / PostgreSQL")]
+  API --> DB[("PostgreSQL<br/>SQLAlchemy + Alembic")]
   API --> FS[("File storage")]
 ```
 
 - **Penalty logic is a pure function.** The engine has no database and no clock, so results can be reproduced and tested in isolation. Results are always recalculated from stored records, never cached.
+- **Ready to scale up.** PostgreSQL with Alembic migrations, a Docker image that migrates and serves with several workers, and a `docker compose` stack. The whole test suite runs on both SQLite and PostgreSQL.
 - **Times are stored in UTC** and evaluated in each assignment's own timezone, so "days late" means calendar days where the class actually is.
 - **Verification is decided by rules, not by the model.** The vision model only reads the card; matching, thresholds, duplicate detection and the pass, review or fail decision are plain code with tests.
 - **The frontend can run with no server.** A browser build carries a TypeScript port of the backend logic (with face-api.js in place of OpenCV), so the full product can be demoed from static files.
 
 ## Quality
 
-There are 59 automated tests. The FairDeadline engine is covered by unit tests plus 600 randomized property checks: results are deterministic, penalties never go negative or exceed the cap, final marks never drop below the floor, and submitting later never costs less. Other tests cover the complete API workflow, permissions, file validation, receipt verification and tamper detection on the audit log. Identity tests cover name matching (including initials and surname-first cards), mismatched or expired cards, someone else's card, duplicate faces and PRNs, rate limiting, teacher invites and requests, admin review, CGPA import and suspension.
+There are 66 automated tests, run on both SQLite and PostgreSQL. The FairDeadline engine is covered by unit tests plus 600 randomized property checks: results are deterministic, penalties never go negative or exceed the cap, final marks never drop below the floor, and submitting later never costs less. Other tests cover the complete API workflow, permissions, file validation, receipt verification and tamper detection on the audit log. Study tests check that private comments stay private, To-do buckets, the calendar feed (including turning an old address off), focus streaks and the personal data export. Identity tests cover name matching (including initials and surname-first cards), mismatched or expired cards, someone else's card, duplicate faces and PRNs, rate limiting, teacher invites and requests, admin review, CGPA import and suspension.
 
 ## Tech stack
 
-**Backend:** Python 3.12, FastAPI, SQLAlchemy 2, Pydantic, JWT auth, bcrypt, OpenCV (YuNet, SFace), ReportLab, pytest and Hypothesis
+**Backend:** Python 3.12, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL, Pydantic, JWT auth, bcrypt, OpenCV (YuNet, SFace), ReportLab, pytest and Hypothesis
+**Deploy:** Docker, docker compose
 **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, TanStack Query, Framer Motion, Recharts, pdf.js
 **AI:** Google Gemini by default, with Anthropic models also supported, set in configuration
 
 ## Roadmap
 
-- Email notifications and Alembic migrations
+- Email and push notifications, and a background job queue for AI marking at scale
 - Code assignments with a sandboxed test runner
 - Certified liveness detection and SSO with college identity providers
 - Departments and multi-campus institutions

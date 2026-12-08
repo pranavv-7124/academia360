@@ -4,10 +4,11 @@ import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
-import { Avatar, Button, Empty, ErrorState, Field, Input, Modal, PageLoader, Panel, ProgressBar, Section, Select, Stat, StatePill, Tabs, Textarea, cx } from "../components/ui";
+import { Avatar, Button, Empty, ErrorState, Field, Input, Modal, PageLoader, Panel, Section, Select, Stat, StatePill, Tabs, Textarea, cx } from "../components/ui";
 import { api } from "../lib/api";
+import { Classwork } from "../components/Classwork";
 import { useAuth } from "../lib/auth";
-import { fmtDate, fmtDay, marks, relative } from "../lib/format";
+import { fmtDay, relative } from "../lib/format";
 import { classColor } from "./Dashboard";
 
 export function JoinClassButton() {
@@ -116,7 +117,8 @@ export default function Classes() {
 
 export function ClassDetail() {
   const { classId } = useParams();
-  const [tab, setTab] = useState<"assignments" | "people" | "insights" | "board">("assignments");
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState<"assignments" | "people" | "insights" | "board">(params.get("tab") === "board" ? "board" : "assignments");
   const q = useQuery({ queryKey: ["class", classId], queryFn: () => api(`/api/classes/${classId}`) });
   const qa = useQuery({ queryKey: ["assignments", classId], queryFn: () => api(`/api/classes/${classId}/assignments`) });
   if (q.isLoading) return <PageLoader />;
@@ -137,11 +139,11 @@ export function ClassDetail() {
         </div>
       </div>
       <Tabs value={tab} onChange={setTab} items={[
-        { value: "assignments", label: "Assignments", count: qa.data?.length },
+        { value: "assignments", label: "Classwork", count: qa.data?.length },
         ...(staff ? [{ value: "people" as const, label: "People", count: c.student_count }, { value: "insights" as const, label: "Insights" }] : []),
         { value: "board", label: "Announcements" },
       ]} />
-      {tab === "assignments" && <AssignmentList classId={c.id} staff={staff} q={qa} />}
+      {tab === "assignments" && <Classwork classId={c.id} staff={staff} q={qa} />}
       {tab === "people" && staff && <People c={c} />}
       {tab === "insights" && staff && <Insights classId={c.id} />}
       {tab === "board" && <Board classId={c.id} staff={staff} />}
@@ -163,39 +165,6 @@ function JoinCode({ classId, code }: { classId: string; code: string }) {
         <button className="rounded p-1 text-muted hover:bg-surface" aria-label="Copy code" onClick={() => { navigator.clipboard?.writeText(code); toast.success("Code copied"); }}><Copy className="size-4" /></button>
         <button className="rounded p-1 text-muted hover:bg-surface" aria-label="Create a new code" title="Create a new code" onClick={() => regen.mutate()}><RefreshCw className={cx("size-4", regen.isPending && "animate-spin")} /></button>
       </div>
-    </div>
-  );
-}
-
-function AssignmentList({ classId, staff, q }: { classId: string; staff: boolean; q: any }) {
-  if (q.isLoading) return <PageLoader />;
-  const list = q.data || [];
-  return (
-    <div className="space-y-4">
-      {staff && <div className="flex justify-end"><Link to={`/classes/${classId}/assignments/new`}><Button icon={<Plus className="size-4" />}>New assignment</Button></Link></div>}
-      {list.length === 0 ? <Empty title="No assignments yet">{staff ? "Create one with its deadline and late policy." : "Your teacher hasn't posted any yet."}</Empty> : (
-        <Panel className="divide-y divide-line">
-          {list.map((a: any) => (
-            <Link key={a.id} to={a.status === "draft" ? `/assignments/${a.id}/edit` : `/assignments/${a.id}`} className="flex flex-wrap items-center gap-4 px-5 py-4 hover:bg-paper">
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-medium">{a.title}</p>
-                <p className="text-[13px] text-muted">Due {fmtDate(a.deadline, a.timezone)}, {marks(a.max_marks)} marks</p>
-              </div>
-              {staff ? (
-                a.status === "draft" ? <StatePill state="draft" /> : (
-                  <div className="flex w-full items-center gap-4 sm:w-auto">
-                    <div className="w-40"><ProgressBar value={a.stats.students ? (a.stats.submitted / a.stats.students) * 100 : 0} /></div>
-                    <span className="w-20 text-right text-sm num"><b>{a.stats.submitted}</b><span className="text-muted">/{a.stats.students}</span></span>
-                    <span className="w-28 text-right text-[13px] text-muted num">{a.stats.graded} graded</span>
-                  </div>
-                )
-              ) : (
-                a.me.final !== null ? <span className="text-sm font-semibold num">{marks(a.me.final)}/{marks(a.max_marks)}</span> : <StatePill state={a.me.state} />
-              )}
-            </Link>
-          ))}
-        </Panel>
-      )}
     </div>
   );
 }

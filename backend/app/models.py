@@ -73,6 +73,7 @@ class User(TimestampMixin, Base):
     cgpa_updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     photo_path: Mapped[str | None] = mapped_column(String(400), nullable=True)
     face_embedding: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    calendar_token: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)  # hash of the private calendar feed token
 
     __table_args__ = (UniqueConstraint("workspace_id", "roll_number", name="uq_user_college_id"),)
 
@@ -189,6 +190,7 @@ class Assignment(TimestampMixin, Base):
     max_versions: Mapped[int] = mapped_column(Integer, default=10)
     graded_version: Mapped[str] = mapped_column(String(20), default="latest")  # latest | latest_on_time
     status: Mapped[str] = mapped_column(String(20), default="published")  # draft | published | closed
+    topic: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)  # groups classwork, e.g. "Unit 2"
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
     classroom: Mapped[ClassRoom] = relationship(back_populates="assignments")
     criteria: Mapped[list["RubricCriterion"]] = relationship(back_populates="assignment", cascade="all, delete-orphan",
@@ -289,7 +291,33 @@ class Comment(TimestampMixin, Base):
     author_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     body: Mapped[str] = mapped_column(Text)
     is_announcement: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Private comments: a conversation between one student and the class staff about one assignment.
+    private_student_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    author: Mapped[User] = relationship(foreign_keys=[author_id])
+
+
+class Material(TimestampMixin, Base):
+    """Study material posted to a class: notes, slides, links. Not graded."""
+    __tablename__ = "materials"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=uid)
+    class_id: Mapped[str] = mapped_column(ForeignKey("classes.id", ondelete="CASCADE"), index=True)
+    topic: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text, default="")
+    links: Mapped[list] = mapped_column(JSON, default=list)
+    files: Mapped[list] = mapped_column(JSON, default=list)  # [{id, name, size, content_type, path}]
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
     author: Mapped[User] = relationship()
+
+
+class FocusSession(Base):
+    """A finished focus block (Pomodoro), optionally for one assignment."""
+    __tablename__ = "focus_sessions"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=uid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    assignment_id: Mapped[str | None] = mapped_column(ForeignKey("assignments.id", ondelete="SET NULL"), nullable=True)
+    minutes: Mapped[int] = mapped_column(Integer)
+    ended_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
 
 
 class Notification(TimestampMixin, Base):

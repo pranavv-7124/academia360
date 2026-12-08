@@ -88,6 +88,53 @@ export function Landing() {
           ))}
         </div>
       </section>
+      <footer className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 border-t border-line px-6 py-8 text-sm text-muted">
+        <span>Academia 360</span>
+        <nav className="flex gap-5"><Link to="/privacy" className="hover:text-slate-ink">Privacy and data</Link><Link to="/verify" className="hover:text-slate-ink">Check a receipt</Link></nav>
+      </footer>
+    </div>
+  );
+}
+
+const PRIVACY: [string, string[]][] = [
+  ["What we collect", [
+    "Account details: your name, college email, PRN or employee ID, programme, year and division.",
+    "Identity check: a photo of your college ID card and two camera photos, taken once at sign-up.",
+    "From the identity check we keep a face template (a list of numbers, not a photo) and a small profile photo, so one person can't hold two accounts.",
+    "Coursework: files you submit, their fingerprints and receipts, grades, feedback, requests and comments.",
+    "Focus sessions you choose to log, and notifications sent to you.",
+  ]],
+  ["What we don't do", [
+    "We don't sell data or show ads. Nothing is shared outside your college.",
+    "AI is used to read ID cards and to suggest marks. AI suggestions are drafts: a teacher reviews every mark before you see it, and you're told when AI helped.",
+  ]],
+  ["Who can see what", [
+    "Your ID card and camera photos: only your college's admins, and only until a decision is made. Then they are deleted (your college can't turn this off without telling you).",
+    "Your CGPA: you and your college's admins. Teachers see coursework marks for their own classes only.",
+    "Private comments: you and the teachers of that class. Class questions are visible to the class.",
+    "Every grade change, override and identity decision is written to a tamper-evident log your college can audit.",
+  ]],
+  ["Your rights", [
+    "Download everything stored about you at any time from Settings, Your data.",
+    "Ask your college admin to correct your record or close your account. Identity data is deleted when an account is closed.",
+    "You gave consent for the identity check at sign-up. You can withdraw it by closing your account; coursework records your college must keep for academic reasons are kept as your college's policy requires.",
+  ]],
+];
+
+export function PrivacyPage() {
+  return (
+    <div className="min-h-screen bg-paper">
+      <header className="flex items-center justify-between px-5 py-4 sm:px-8"><Link to="/"><Logo /></Link><ThemeButton /></header>
+      <main className="mx-auto max-w-2xl px-5 pb-20 pt-6">
+        <h1 className="text-3xl font-bold tracking-tight">Privacy and your data</h1>
+        <p className="mt-3 text-muted">Academia 360 handles identity documents and academic records, so here is exactly what it keeps, who can see it, and what you can do about it. This page is written to be read; your college's own privacy notice also applies.</p>
+        {PRIVACY.map(([h, items]) => (
+          <section key={h} className="mt-10">
+            <h2 className="text-lg font-semibold">{h}</h2>
+            <ul className="mt-3 space-y-2.5 text-[15px] leading-relaxed">{items.map((i) => <li key={i} className="flex gap-3"><ShieldCheck className="mt-1 size-4 shrink-0 text-ink-500" />{i}</li>)}</ul>
+          </section>
+        ))}
+      </main>
     </div>
   );
 }

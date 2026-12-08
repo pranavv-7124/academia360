@@ -47,6 +47,13 @@ def main():
                 if t.name == "submissions" and r.get("stored_path"):
                     files[r["id"]] = base64.b64encode(Path(r["stored_path"]).read_bytes()).decode()
                     r["stored_path"] = None
+                if t.name == "materials":
+                    for f in r.get("files") or []:
+                        if f.get("path") and Path(f["path"]).exists():
+                            files[f"mat:{r['id']}:{f['id']}"] = base64.b64encode(Path(f["path"]).read_bytes()).decode()
+                        f["path"] = f"mat:{r['id']}:{f['id']}"
+                if t.name == "users":
+                    r["calendar_token"] = None
                 if t.name == "verification_requests":
                     f = r.get("files") or {}
                     keep = {}

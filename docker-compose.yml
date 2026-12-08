@@ -1,0 +1,27 @@
+# Local production-like stack: Postgres + Academia 360.
+#   cp backend/.env.example .env   (fill SECRET_KEY, ADMIN_*, AI keys)
+#   docker compose up --build      then open http://localhost:8000
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: academia360
+      POSTGRES_USER: academia360
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U academia360"]
+      interval: 5s
+      retries: 10
+  app:
+    build: .
+    env_file: [.env]
+    environment:
+      DATABASE_URL: postgresql+psycopg://academia360:${POSTGRES_PASSWORD:-change-me}@db/academia360
+    ports: ["8000:8000"]
+    volumes: [storage:/data/storage]
+    depends_on:
+      db: {condition: service_healthy}
+volumes:
+  db:
+  storage:

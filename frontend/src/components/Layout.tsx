@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, m as motion } from "framer-motion";
-import { BadgeCheck, Bell, BookOpen, Building2, ClipboardCheck, Home, Inbox, LayoutDashboard, Loader2, LogOut, MessageCircleQuestion, ScanFace, ScrollText, Settings, ShieldCheck, UserPlus, Users, X } from "lucide-react";
+import { BadgeCheck, Bell, BookOpen, Building2, CalendarDays, Flame, ListTodo, Timer, ClipboardCheck, Home, Inbox, LayoutDashboard, Loader2, LogOut, MessageCircleQuestion, ScanFace, ScrollText, Settings, UserPlus, Users, X } from "lucide-react";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, DEMO } from "../lib/api";
@@ -9,6 +9,7 @@ import { relative } from "../lib/format";
 import { Copilot } from "./Copilot";
 import { ThemeButton } from "./ThemePicker";
 import { cx } from "./ui";
+import { clockText, useFocus } from "../lib/focus";
 import { useAuthedImage } from "./Verification";
 
 export function Logo({ light = false }: { light?: boolean }) {
@@ -79,6 +80,7 @@ function useNavItems(): NavItem[] {
   const role = user?.role;
   const { data: dash } = useQuery({ queryKey: ["dashboard"], queryFn: () => api("/api/dashboard"), enabled: role === "teacher", staleTime: 15000 });
   const { data: admin } = useQuery({ queryKey: ["admin-overview"], queryFn: () => api("/api/admin/overview"), enabled: role === "admin", staleTime: 15000 });
+  const { data: todo } = useQuery({ queryKey: ["todo"], queryFn: () => api("/api/todo"), enabled: role === "student", staleTime: 30000 });
   if (role === "admin") {
     return [
       { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
@@ -90,11 +92,22 @@ function useNavItems(): NavItem[] {
     ];
   }
   const staff = role === "teacher";
+  if (staff) {
+    return [
+      { to: "/", label: "Home", icon: Home, end: true },
+      { to: "/classes", label: "Classes", icon: BookOpen },
+      { to: "/calendar", label: "Calendar", icon: CalendarDays },
+      { to: "/requests", label: "Requests", icon: Inbox, badge: dash?.teacher?.stats?.pending_requests || 0 },
+      { to: "/audit", label: "Ledger", icon: ScrollText },
+      { to: "/settings", label: "Settings", icon: Settings },
+    ];
+  }
   return [
     { to: "/", label: "Home", icon: Home, end: true },
     { to: "/classes", label: "Classes", icon: BookOpen },
-    { to: "/requests", label: "Requests", icon: Inbox, badge: staff ? dash?.teacher?.stats?.pending_requests || 0 : 0 },
-    ...(staff ? [{ to: "/audit", label: "Ledger", icon: ScrollText }] : [{ to: "/verify", label: "Receipts", icon: ShieldCheck }]),
+    { to: "/todo", label: "To-do", icon: ListTodo, badge: todo?.missing?.length || 0 },
+    { to: "/calendar", label: "Calendar", icon: CalendarDays },
+    { to: "/focus", label: "Focus", icon: Timer },
     { to: "/settings", label: "Settings", icon: Settings },
   ];
 }
@@ -232,6 +245,8 @@ function IdentityRail({ onNavigate }: { onNavigate?: () => void }) {
         </>}
       </div>
 
+      {role === "student" && <FocusLine />}
+
       <div className="mt-auto pt-6">
         <p className="flex items-center gap-2 text-xs text-ink-300"><Building2 className="size-3.5 shrink-0" /><span className="truncate">{user?.institution?.name}</span></p>
         <button onClick={signOut} className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 py-2 text-sm text-ink-200 hover:bg-white/6 hover:text-white">
@@ -239,6 +254,33 @@ function IdentityRail({ onNavigate }: { onNavigate?: () => void }) {
         </button>
       </div>
     </div>
+  );
+}
+
+/** While a focus timer runs, a small chip in the header shows the time left. */
+function FocusChip() {
+  const f = useFocus();
+  const loc = useLocation();
+  if (!f.running || loc.pathname === "/focus") return null;
+  return (
+    <Link to="/focus" className={cx("flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold num", f.phase === "focus" ? "bg-ink-50 text-ink-700" : "bg-ontime-soft text-ontime")} aria-label={`${f.phase === "focus" ? "Focus" : "Break"} timer: ${clockText(f.remaining)} left`}>
+      <Timer className="size-4" />{clockText(f.remaining)}
+    </Link>
+  );
+}
+
+function FocusLine() {
+  const { data } = useQuery({ queryKey: ["focus"], queryFn: () => api("/api/focus/summary"), staleTime: 60000 });
+  if (!data) return null;
+  const h = Math.floor(data.week_minutes / 60), m = data.week_minutes % 60;
+  return (
+    <Link to="/focus" className="mt-3 flex items-center gap-3 rounded-2xl bg-white/5 px-4 py-3 text-[13px] hover:bg-white/8">
+      <Flame className={cx("size-5 shrink-0", data.streak_days ? "text-marigold-400" : "text-ink-300")} />
+      <span className="min-w-0 leading-snug text-ink-200">
+        <b className="text-white">{h ? `${h}h ${m}m` : `${m}m`}</b> focused this week
+        <span className="block text-[11px] text-ink-300">{data.streak_days ? `${data.streak_days}-day streak, keep it going` : "Start a focus block to begin a streak"}</span>
+      </span>
+    </Link>
   );
 }
 
@@ -283,6 +325,7 @@ export function AppLayout() {
             <span className="block text-[11px] leading-tight text-muted">{user?.roll_number}</span></span>
         </button>
         <div className="flex-1" />
+        <FocusChip />
         {user?.role !== "admin" && (
           <button onClick={() => setCopilot(true)} className="flex h-9 items-center gap-2 rounded-lg border border-line bg-surface px-3 text-sm text-muted hover:border-ink-300 hover:text-slate-ink">
             <MessageCircleQuestion className="size-4 text-ink-500" />

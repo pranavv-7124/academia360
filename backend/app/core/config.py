@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     environment: str = "development"
     database_url: str = f"sqlite:///{(BASE_DIR / 'academia360.db').as_posix()}"
     storage_dir: Path = BASE_DIR / "storage"
+    # Development convenience: create missing tables at startup. In production set it to false and run
+    # `alembic upgrade head` instead, so schema changes are applied as reviewed migrations.
+    auto_create_tables: bool = True
     secret_key: str = "change-me-in-production-use-a-long-random-string"
     access_token_minutes: int = 60 * 24 * 7
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"

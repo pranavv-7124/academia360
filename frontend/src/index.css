@@ -6,30 +6,32 @@
   --font-sans: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
 
-  /* Fountain-pen ink */
-  --color-ink-50: #f2f4fc;
-  --color-ink-100: #e2e7f8;
-  --color-ink-200: #c6cff1;
-  --color-ink-300: #9caee6;
-  --color-ink-400: #6c84d6;
-  --color-ink-500: #4560c6;
-  --color-ink-600: #2639a8;
-  --color-ink-700: #213091;
-  --color-ink-800: #1f2b74;
-  --color-ink-900: #1b2236;
+  /* Notebook (default): ballpoint blue on ruled paper */
+  --color-ink-50: #eef1fb;
+  --color-ink-100: #dde3f7;
+  --color-ink-200: #bcc8ef;
+  --color-ink-300: #93a6e2;
+  --color-ink-400: #6680d2;
+  --color-ink-500: #405fc4;
+  --color-ink-600: #2b48b8;
+  --color-ink-700: #243c99;
+  --color-ink-800: #20337a;
+  --color-ink-900: #1c2340;
 
-  /* Marigold: reserved for deadlines */
-  --color-marigold-100: #fdf1d3;
-  --color-marigold-400: #f0b93c;
-  --color-marigold-500: #e8a317;
-  --color-marigold-700: #9a6408;
+  /* Highlighter: reserved for deadlines and what needs attention */
+  --color-marigold-100: #fdf3cf;
+  --color-marigold-400: #f7d35a;
+  --color-marigold-500: #f4c430;
+  --color-marigold-700: #8a6300;
 
-  /* Paper and slate */
+  /* Paper and pencil */
   --color-surface: #ffffff;
-  --color-paper: #f5f6f8;
-  --color-line: #e3e6ec;
-  --color-slate-ink: #1b2236;
-  --color-muted: #5d6578;
+  --color-paper: #f6f7fb;
+  --color-line: #dfe3ee;
+  --color-slate-ink: #1d2433;
+  --color-muted: #5b6478;
+  --color-margin: #e5484d;
+  --color-rule: rgba(43, 72, 184, 0.055);
 
   /* States */
   --color-ontime: #0f766e;
@@ -40,35 +42,38 @@
   --color-missing-soft: #fde8e6;
 }
 
-/* ---------- Themes (own attribute, so an embedding page can keep data-theme) ---------- */
+/* ---------- Themes (own attribute, so an embedding page can keep data-theme) ----------
+   Four study spaces: a notebook, a library reading room, a classroom chalkboard, a late-night lo-fi desk. */
 :root { color-scheme: light; }
-:root[data-a360-theme="midnight"] {
-  color-scheme: dark;
-  --color-paper: #0b1020; --color-surface: #121933; --color-line: #232c4d; --color-slate-ink: #e7ebf7; --color-muted: #93a0c3;
-  --color-ink-50: #17204a; --color-ink-100: #1d2a5c; --color-ink-200: #c6cff1; --color-ink-300: #9caee6; --color-ink-400: #7d93ea;
-  --color-ink-500: #6a84f5; --color-ink-600: #4f6bff; --color-ink-700: #b8c6ff; --color-ink-800: #d5deff; --color-ink-900: #070b18;
-  --color-marigold-100: #3a2c0c; --color-marigold-400: #f6c453; --color-marigold-500: #f0b93c; --color-marigold-700: #f6c453;
-  --color-ontime: #34d3b5; --color-ontime-soft: #0f2e2c; --color-late: #f5b14c; --color-late-soft: #33260f;
-  --color-missing: #ff7a6e; --color-missing-soft: #3a1715;
+:root[data-a360-theme="library"] {
+  --color-paper: #f3ede1; --color-surface: #fbf7ef; --color-line: #e2d8c6; --color-slate-ink: #2a211b; --color-muted: #6f6152;
+  --color-ink-50: #e9f2ec; --color-ink-100: #d3e5da; --color-ink-200: #a9cbb6; --color-ink-300: #a8c9b3; --color-ink-400: #4f9273;
+  --color-ink-500: #3b7d5e; --color-ink-600: #2f6b4f; --color-ink-700: #275a43; --color-ink-800: #214b38; --color-ink-900: #2b201a;
+  --color-marigold-100: #f6e7c6; --color-marigold-400: #dcab4a; --color-marigold-500: #c98a1b; --color-marigold-700: #7d5410;
+  --color-rule: transparent; --color-margin: transparent;
 }
-:root[data-a360-theme="aurora"] {
+:root[data-a360-theme="chalkboard"] {
   color-scheme: dark;
-  --color-paper: #0d0b17; --color-surface: #16132a; --color-line: #2a2545; --color-slate-ink: #ece9fb; --color-muted: #a29cc4;
-  --color-ink-50: #211b3f; --color-ink-100: #2a2252; --color-ink-200: #d4ccff; --color-ink-300: #b3a6f5; --color-ink-400: #9b87f5;
-  --color-ink-500: #8b6cff; --color-ink-600: #7c5cff; --color-ink-700: #cfc4ff; --color-ink-800: #e2dcff; --color-ink-900: #08060f;
-  --color-marigold-100: #0d2a33; --color-marigold-400: #5ee6f7; --color-marigold-500: #22d3ee; --color-marigold-700: #67e8f9;
-  --color-ontime: #3ddc97; --color-ontime-soft: #0f2a22; --color-late: #f7b955; --color-late-soft: #33260f;
-  --color-missing: #ff7b8a; --color-missing-soft: #3b1520;
+  --color-paper: #1f2b26; --color-surface: #26352f; --color-line: #36483f; --color-slate-ink: #eef1e8; --color-muted: #a9b8ae;
+  --color-ink-50: #22383a; --color-ink-100: #27424a; --color-ink-200: #b9dcef; --color-ink-300: #a3cfe6; --color-ink-400: #7cbbe0;
+  --color-ink-500: #4f9fcf; --color-ink-600: #2f7fb5; --color-ink-700: #b4dbf0; --color-ink-800: #d6ecf7; --color-ink-900: #2a1f17;
+  --color-marigold-100: #3d3a1f; --color-marigold-400: #f5dc85; --color-marigold-500: #f2d16b; --color-marigold-700: #f5dc85;
+  --color-ontime: #7fd6a8; --color-ontime-soft: #1f3a2f; --color-late: #f5b971; --color-late-soft: #3d3020;
+  --color-missing: #ff9a8a; --color-missing-soft: #43271f;
+  --color-rule: rgba(238, 241, 232, 0.025); --color-margin: transparent;
 }
-:root[data-a360-theme="graphite"] {
+:root[data-a360-theme="lofi"] {
   color-scheme: dark;
-  --color-paper: #101113; --color-surface: #18191c; --color-line: #2a2c31; --color-slate-ink: #ececee; --color-muted: #9a9ca3;
-  --color-ink-50: #1c2530; --color-ink-100: #213040; --color-ink-200: #cfd8e3; --color-ink-300: #a7b6c6; --color-ink-400: #6fc3f2;
-  --color-ink-500: #0ea5e9; --color-ink-600: #0284c7; --color-ink-700: #a5dcfa; --color-ink-800: #cdeafc; --color-ink-900: #0a0b0c;
-  --color-marigold-100: #33270c; --color-marigold-400: #fbbf24; --color-marigold-500: #f59e0b; --color-marigold-700: #fcd34d;
-  --color-ontime: #4ade80; --color-ontime-soft: #10261a; --color-late: #fbbf24; --color-late-soft: #30250c;
-  --color-missing: #f87171; --color-missing-soft: #361818;
+  --color-paper: #1b1a2e; --color-surface: #24223b; --color-line: #36334f; --color-slate-ink: #efeaf7; --color-muted: #a9a3c6;
+  --color-ink-50: #2e2535; --color-ink-100: #3b2c3c; --color-ink-200: #f6c9bd; --color-ink-300: #f2b4a4; --color-ink-400: #ec8f7a;
+  --color-ink-500: #e0705b; --color-ink-600: #c95441; --color-ink-700: #f7c3b5; --color-ink-800: #fbdcd3; --color-ink-900: #12111f;
+  --color-marigold-100: #3a3122; --color-marigold-400: #ffdc8a; --color-marigold-500: #ffcf70; --color-marigold-700: #ffdc8a;
+  --color-ontime: #7fe0bf; --color-ontime-soft: #1d3531; --color-late: #ffc078; --color-late-soft: #3b2e22;
+  --color-missing: #ff8fa3; --color-missing-soft: #3e2030;
+  --color-rule: transparent; --color-margin: transparent;
 }
+/* Faint ruled lines behind the page, like notebook paper (Notebook and Chalkboard only). */
+body { background-image: repeating-linear-gradient(to bottom, transparent 0 31px, var(--color-rule) 31px 32px); background-attachment: local; }
 :root[data-a360-theme] body { transition: background-color .25s ease, color .25s ease; }
 
 html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }

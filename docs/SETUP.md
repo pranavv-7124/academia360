@@ -65,7 +65,13 @@ pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-There are 59 tests. They cover the FairDeadline engine (unit tests plus 600 randomized property checks), the full API workflow, file validation, permissions, tampering detection and regression cases.
+To run the same suite against PostgreSQL (it wipes the database you point it at):
+
+```powershell
+$env:TEST_DATABASE_URL="postgresql+psycopg://user:pass@localhost/a360_test"; python -m pytest -q
+```
+
+There are 66 tests, and they pass on both SQLite and PostgreSQL 16. They cover the FairDeadline engine (unit tests plus 600 randomized property checks), the full API workflow, file validation, permissions, tampering detection and regression cases.
 
 ## Project layout
 
@@ -83,15 +89,41 @@ backend/app/
   services/identity.py       ID card reading and matching, face checks, duplicate detection
   services/faces.py          YuNet face detection and SFace face matching (OpenCV)
   modules/admin.py           Verification queue, staff invites, records, college settings
+  modules/study.py           Materials and topics, To-do, calendar and .ics feed, focus sessions, data export
   modules/*.py               API routers
+backend/migrations/          Alembic migrations (schema history)
 frontend/src/
-  pages/                     Dashboard, Classes, Assignment, AssignmentForm, Grading, Other, Public
+  pages/                     Dashboard, Classes, Assignment, AssignmentForm, Grading, Study (To-do, Calendar, Focus), Admin, Signup, Other, Public
   components/                Layout, Receipt, Countdown, Copilot, UI kit
 ```
 
+## Database migrations
+
+Schema changes are tracked with Alembic in `backend/migrations/`.
+
+```powershell
+cd backend
+alembic upgrade head                                  # bring a database up to date
+alembic revision --autogenerate -m "what changed"     # after editing app/models.py
+```
+
+For local development the app still creates missing tables at startup (`AUTO_CREATE_TABLES=true`, the default). In production set `AUTO_CREATE_TABLES=false` and run `alembic upgrade head` on deploy (the Docker image does this). A database that was created by the app before migrations existed can be adopted with `alembic stamp head`.
+
+## Run with Docker and PostgreSQL
+
+```powershell
+copy backend\.env.example .env      # set SECRET_KEY, ADMIN_EMAIL, ADMIN_PASSWORD, INSTITUTION_NAME, an AI key
+docker compose up --build
+```
+
+This starts PostgreSQL 16 and Academia 360 on http://localhost:8000. The image builds the web app, downloads the face models, runs migrations, then serves with several workers (`WORKERS`, default 2). Uploaded files live in the `storage` volume.
+
 ## Before production
 
-- Set a strong `SECRET_KEY` and use PostgreSQL. The current setup creates tables at startup; add Alembic migrations before the schema changes again.
+- Set a strong `SECRET_KEY`, use PostgreSQL, and run behind HTTPS (the live camera check needs it).
 - Move file storage to S3-compatible storage with pre-signed URLs, and add malware scanning.
 - Store tokens in httpOnly cookies instead of localStorage, and add rate limiting on login and uploads.
+- Send email for invites, reminders and verification decisions (today the admin shares invite links by hand).
+- Run heavy work (AI marking, face checks, similarity) in a background queue once a college has thousands of students.
 - Use an always-on backend instance. A cold start near a deadline causes disputes.
+- Publish the in-app privacy page (`/privacy`) alongside your college's own notice, and agree retention periods with the college.

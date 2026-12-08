@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Avatar, Button, ErrorState, Field, Input, PageLoader, Panel, StatePill, Tabs, Textarea, cx } from "../components/ui";
+import { PrivateComments } from "../components/Classwork";
 import { api, DEMO, download, tokenStore } from "../lib/api";
 import { duration, fmtExact, marks } from "../lib/format";
 
@@ -271,6 +272,8 @@ function Workspace({ d }: { d: any }) {
               {QUICK.map((qk) => <button key={qk} onClick={() => setFeedback((f: string) => (f ? f.trim() + " " : "") + qk)} className="rounded-full border border-line px-2.5 py-1 text-xs text-muted hover:border-ink-300 hover:text-slate-ink">{qk}</button>)}
             </div>
           </Panel>
+
+          <PrivateComments assignmentId={a.id} studentId={d.student.id} studentName={d.student.name} />
 
           <div className="sticky bottom-3 z-10 flex gap-2 rounded-xl border border-line bg-surface/95 p-2 shadow-lg backdrop-blur">
             <Button variant="secondary" className="flex-1" disabled={!complete || overLimit || (override && !overrideReason.trim())} loading={save.isPending && !save.variables?.release} onClick={() => save.mutate({ release: false, next: true })}>

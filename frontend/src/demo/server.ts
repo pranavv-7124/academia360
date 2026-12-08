@@ -33,10 +33,10 @@ function fresh(): State {
   // Shift every timestamp so the demo is always "today": upcoming deadlines stay upcoming.
   // whole days, so an 11:59 PM deadline stays 11:59 PM
   const shift = Math.round((Date.now() - new Date(data.seeded_at).getTime()) / 86400000) * 86400000;
-  const dt = /^(created_at|updated_at|deadline|opens_at|hard_cutoff|received_at|requested_deadline|granted_deadline|decided_at|released_at|resolved_at|at|verified_at|cgpa_updated_at|expires_at|used_at)$/;
+  const dt = /^(created_at|updated_at|deadline|opens_at|hard_cutoff|received_at|requested_deadline|granted_deadline|decided_at|released_at|resolved_at|at|verified_at|cgpa_updated_at|expires_at|used_at|ended_at)$/;
   for (const rows of Object.values(data.tables)) for (const r of rows) for (const k of Object.keys(r))
     if (dt.test(k) && typeof r[k] === "string") r[k] = new Date(new Date(r[k]).getTime() + shift).toISOString();
-  const st: State = { v: 3, tables: data.tables, files: data.files, secret: uid() + uid() };
+  const st: State = { v: 4, tables: data.tables, files: data.files, secret: uid() + uid() };
   S = st;
   for (const s of T("submissions")) s.signature = sign(s);
   // rebuild the hash chain over the shifted timestamps
@@ -48,7 +48,7 @@ function fresh(): State {
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) { const st = JSON.parse(raw); if (st.v === 3) { S = st; return; } }
+    if (raw) { const st = JSON.parse(raw); if (st.v === 4) { S = st; return; } }
   } catch { /* storage unavailable or corrupt */ }
   S = fresh();
   persist();
@@ -176,7 +176,7 @@ const classOut = (c: Row, role: string | null, extra: Row = {}) => ({ id: c.id, 
 const criteriaOf = (aid: string) => T("rubric_criteria").filter((c) => c.assignment_id === aid).sort((x, y) => x.position - y.position);
 const assignmentOut = (a: Row, extra: Row = {}) => ({
   id: a.id, class_id: a.class_id, title: a.title, description: a.description, kind: a.kind, max_marks: a.max_marks, opens_at: a.opens_at,
-  deadline: a.deadline, timezone: a.timezone, status: a.status, created_at: a.created_at,
+  deadline: a.deadline, timezone: a.timezone, status: a.status, topic: a.topic ?? null, created_at: a.created_at,
   policy: { grace_minutes: a.grace_minutes, penalty_rate: a.penalty_rate, penalty_mode: a.penalty_mode, penalty_unit: a.penalty_unit,
     day_counting: a.day_counting, rounding: a.rounding, max_penalty: a.max_penalty ?? null, min_marks: a.min_marks, hard_cutoff: a.hard_cutoff },
   allowed_types: a.allowed_types, max_file_mb: a.max_file_mb, max_versions: a.max_versions, graded_version: a.graded_version,
@@ -806,6 +806,130 @@ on("PATCH", "/api/admin/institution", (_, c) => {
   audit("institution.updated", "workspace", w.id, a.id, b, w.id); return wsAdminOut(w);
 });
 
+/* --- study tools: mirrors app/modules/study.py --- */
+const wsTz = (u: Row) => get("workspaces", u.workspace_id)?.timezone || "Asia/Kolkata";
+const localDay = (d: Date, tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+const MATERIAL_TYPES = [".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".txt", ".md", ".csv", ".zip", ".png", ".jpg", ".jpeg", ".ipynb", ".py"];
+const materialOut = (m: Row) => ({ id: m.id, class_id: m.class_id, topic: m.topic, title: m.title, body: m.body, links: m.links || [],
+  files: (m.files || []).map((f: Row) => ({ id: f.id, name: f.name, size: f.size, content_type: f.content_type })), author: get("users", m.created_by)?.name ?? null, created_at: m.created_at });
+on("GET", "/api/classes/:id/topics", ([id], c) => { requireMember(id, c.u());
+  const s = new Set([...T("assignments"), ...T("materials")].filter((x) => x.class_id === id && x.topic).map((x) => x.topic as string)); return [...s].sort(); });
+on("GET", "/api/classes/:id/materials", ([id], c) => { requireMember(id, c.u());
+  return T("materials").filter((m) => m.class_id === id).sort((x, y) => y.created_at.localeCompare(x.created_at)).map(materialOut); });
+on("POST", "/api/classes/:id/materials", async ([id], c) => {
+  const u = c.u(); requireStaff(id, u); const fm = c.form; if (!fm) err(422, "Send the form as multipart data.");
+  const title = String(fm!.get("title") || "").trim(); reqd(title.length >= 2, "title: String should have at least 2 characters");
+  const urls = String(fm!.get("links") || "").split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+  for (const x of urls) if (!/^https?:\/\//.test(x)) err(422, `Links must start with http:// or https:// (${x.slice(0, 60)})`);
+  const files = fm!.getAll("files").filter((x) => x instanceof File && (x as File).name) as File[];
+  if (files.length > 10) err(422, "Attach up to 10 files.");
+  const m: Row = { id: uid(), class_id: id, title, body: String(fm!.get("body") || "").trim(), topic: String(fm!.get("topic") || "").trim() || null,
+    links: urls.slice(0, 20), files: [], created_by: u.id, created_at: iso(now()) };
+  for (const f of files) {
+    const ext = (f.name.match(/\.[^.]+$/)?.[0] || "").toLowerCase();
+    if (!MATERIAL_TYPES.includes(ext)) err(422, `${f.name}: this file type can't be shared. Use PDF, Office, images, text, notebooks or ZIP.`);
+    if (f.size > 5 * 1024 * 1024) err(422, `${f.name} is larger than 5 MB (the browser demo's limit).`);
+    const fid = uid(); S.files[`mat:${m.id}:${fid}`] = b64.enc(new Uint8Array(await f.arrayBuffer()));
+    m.files.push({ id: fid, name: f.name.slice(0, 150), size: f.size, content_type: f.type || "application/octet-stream", path: `mat:${m.id}:${fid}` });
+  }
+  T("materials").push(m);
+  const cl = get("classes", id)!;
+  notify(studentIds(id), "material.new", `New material in ${cl.name}: ${title}`, m.topic || "", `/classes/${id}?tab=classwork`);
+  audit("material.posted", "material", m.id, u.id, { class_id: id, title, files: m.files.length }); return materialOut(m);
+});
+on("DELETE", "/api/materials/:id", ([id], c) => { const u = c.u(); const m = get("materials", id); if (!m) err(404, "Material not found"); requireStaff(m!.class_id, u);
+  for (const f of m!.files || []) delete S.files[f.path]; S.tables.materials = T("materials").filter((x) => x.id !== id);
+  audit("material.deleted", "material", id, u.id, { title: m!.title }); return { ok: true }; });
+on("GET", "/api/materials/:id/files/:fid", ([id, fid], c) => { const m = get("materials", id); if (!m) err(404, "Material not found"); requireMember(m!.class_id, c.u());
+  const f = (m!.files || []).find((x: Row) => x.id === fid); if (!f || !S.files[f.path]) err(404, "File not found");
+  return file(b64.dec(S.files[f.path]), f.content_type, f.name); });
+
+/* private comments */
+const privateThread = (a: Row, role: string, u: Row, sid: string | null) => {
+  if (role === "student") return u.id as string;
+  if (!sid || !T("class_members").some((m) => m.class_id === a.class_id && m.user_id === sid && m.role === "student")) err(422, "Choose a student in this class.");
+  return sid as string;
+};
+on("GET", "/api/assignments/:id/private", ([id], c) => { const u = c.u(); const [a, role] = assignmentFor(id, u); const sid = privateThread(a, role, u, c.query.get("student_id"));
+  return T("comments").filter((x) => x.assignment_id === id && x.private_student_id === sid).sort((x, y) => x.created_at.localeCompare(y.created_at))
+    .map((r) => ({ id: r.id, body: r.body, created_at: r.created_at, author: get("users", r.author_id)?.name, author_id: r.author_id, is_staff: r.author_id !== sid })); });
+on("POST", "/api/assignments/:id/private", ([id], c) => { const u = c.u(); const [a, role] = assignmentFor(id, u); const sid = privateThread(a, role, u, c.query.get("student_id"));
+  reqd(String(c.json.body || "").trim(), "body: Field required");
+  const r = { id: uid(), class_id: a.class_id, assignment_id: id, author_id: u.id, body: c.json.body, is_announcement: false, private_student_id: sid, created_at: iso(now()) }; T("comments").push(r);
+  if (role === "student") notify(staffIds(a.class_id), "comment.private", `Private comment from ${u.name} on ${a.title}`, String(c.json.body).slice(0, 140), `/assignments/${id}/grade/${u.id}`);
+  else notify([sid], "comment.private", `${u.name} replied privately on ${a.title}`, String(c.json.body).slice(0, 140), `/assignments/${id}`);
+  return { id: r.id }; });
+
+/* To-do and calendar */
+function studentItems(u: Row) {
+  const sc = T("class_members").filter((m) => m.user_id === u.id && m.role === "student").map((m) => m.class_id);
+  return T("assignments").filter((a) => sc.includes(a.class_id) && a.status !== "draft").map((a) => {
+    const r = assess(a, u); const cl = get("classes", a.class_id)!; const rel = r.grade?.status === "released";
+    return { assignment: { id: a.id, title: a.title, topic: a.topic ?? null, max_marks: a.max_marks, deadline: a.deadline, class_id: cl.id, class_name: cl.name, class_color: cl.color, timezone: a.timezone },
+      state: r.state, effective_deadline: iso(r.effective_deadline), received_at: r.submission?.received_at ?? null, final: rel ? r.final : null };
+  });
+}
+on("GET", "/api/todo", (_, c) => { const items = studentItems(c.u()); const by = (st: string[]) => items.filter((i) => st.includes(i.state)).sort((x, y) => x.effective_deadline.localeCompare(y.effective_deadline));
+  return { assigned: by(["pending", "not_open"]), missing: by(["missing"]), done: items.filter((i) => i.received_at).sort((x, y) => y.received_at!.localeCompare(x.received_at!)) }; });
+function calEvents(u: Row, s: Date, e: Date) {
+  const ev: Row[] = []; const staff = new Set(T("class_members").filter((m) => m.user_id === u.id && m.role !== "student").map((m) => m.class_id));
+  for (const a of T("assignments")) if (staff.has(a.class_id) && D(a.deadline) >= s && D(a.deadline) < e) { const cl = get("classes", a.class_id)!;
+    ev.push({ type: "deadline", id: a.id, title: a.title, at: a.deadline, class_name: cl.name, class_color: cl.color, topic: a.topic ?? null, state: a.status, link: `/assignments/${a.id}` }); }
+  for (const i of studentItems(u)) { const at = D(i.effective_deadline); if (at >= s && at < e)
+    ev.push({ type: "deadline", id: i.assignment.id, title: i.assignment.title, at: i.effective_deadline, class_name: i.assignment.class_name, class_color: i.assignment.class_color,
+      topic: i.assignment.topic, state: i.state, extended: i.effective_deadline !== iso(D(i.assignment.deadline)), link: `/assignments/${i.assignment.id}` }); }
+  const sd = iso(s).slice(0, 10), ed = iso(e).slice(0, 10);
+  for (const h of T("holidays")) if (h.workspace_id === u.workspace_id && h.day >= sd && h.day < ed) ev.push({ type: "holiday", id: h.id, title: h.name, at: h.day + "T00:00:00Z", all_day: true, date: h.day });
+  return ev.sort((x, y) => x.at.localeCompare(y.at));
+}
+on("GET", "/api/calendar", (_, c) => { const u = c.u(); const s = c.query.get("start") || "", e = c.query.get("end") || "";
+  reqd(/^\d{4}-\d{2}-\d{2}$/.test(s) && /^\d{4}-\d{2}-\d{2}$/.test(e) && e > s, "start and end must be dates");
+  if ((+new Date(e) - +new Date(s)) / 86400000 > 100) err(422, "Ask for up to 100 days at a time.");
+  return { timezone: wsTz(u), events: calEvents(u, new Date(s + "T00:00:00+05:30"), new Date(e + "T00:00:00+05:30")) }; });
+on("GET", "/api/calendar/download.ics", (_, c) => {
+  const u = c.u(); const t = now(); const evs = calEvents(u, new Date(+t - 60 * 86400000), new Date(+t + 240 * 86400000));
+  const esc = (x: string) => (x || "").replace(/\\/g, "\\\\").replace(/;/g, "\;").replace(/,/g, "\\,").replace(/\n/g, "\\n");
+  const z = (d: Date) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const L = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Academia 360//Deadlines//EN", "CALSCALE:GREGORIAN", `X-WR-CALNAME:${esc("Academia 360 · " + u.name)}`];
+  for (const e of evs) {
+    L.push("BEGIN:VEVENT", `UID:${e.type}-${e.id}@academia360`, `DTSTAMP:${z(t)}`);
+    if (e.all_day) L.push(`DTSTART;VALUE=DATE:${e.date.replace(/-/g, "")}`, `SUMMARY:${esc(e.title)} (holiday)`);
+    else L.push(`DTSTART:${z(D(e.at))}`, `DTEND:${z(D(e.at))}`, `SUMMARY:${esc("Due: " + e.title)}`, `DESCRIPTION:${esc(e.class_name + (e.extended ? " · extended deadline" : ""))}`,
+      "BEGIN:VALARM", "TRIGGER:-PT24H", "ACTION:DISPLAY", `DESCRIPTION:${esc(e.title)} is due tomorrow`, "END:VALARM");
+    L.push("END:VEVENT");
+  }
+  L.push("END:VCALENDAR"); return file(L.join("\r\n") + "\r\n", "text/calendar", "academia360-deadlines.ics");
+});
+
+/* focus sessions */
+function focusSummary(u: Row) {
+  const tz = wsTz(u); const today = localDay(now(), tz); const per = new Map<string, number>(); const perA = new Map<string, number>();
+  const dayStr = (n: number) => localDay(new Date(+now() - n * 86400000), tz);
+  const week = new Set(Array.from({ length: 7 }, (_, i) => dayStr(i)));
+  const rows = T("focus_sessions").filter((r) => r.user_id === u.id);
+  for (const r of rows) { const d = localDay(D(r.ended_at), tz); per.set(d, (per.get(d) || 0) + r.minutes); if (r.assignment_id && week.has(d)) perA.set(r.assignment_id, (perA.get(r.assignment_id) || 0) + r.minutes); }
+  let streak = 0; let i = per.get(today) ? 0 : 1; while (per.get(dayStr(i))) { streak++; i++; }
+  return { today_minutes: per.get(today) || 0, week_minutes: [...week].reduce((s, d) => s + (per.get(d) || 0), 0), streak_days: streak,
+    sessions_today: rows.filter((r) => localDay(D(r.ended_at), tz) === today).length,
+    days: Array.from({ length: 7 }, (_, k) => { const d = dayStr(6 - k); return { date: d, minutes: per.get(d) || 0 }; }),
+    by_assignment: [...perA.entries()].sort((x, y) => y[1] - x[1]).slice(0, 5).map(([aid, minutes]) => ({ assignment_id: aid, title: get("assignments", aid)?.title, minutes })).filter((x) => x.title) };
+}
+on("POST", "/api/focus", (_, c) => { const u = c.u(); const m = num(c.json.minutes); if (!(m >= 1 && m <= 180)) err(422, "minutes: must be between 1 and 180");
+  const aid = c.json.assignment_id || null; if (aid) { const a = get("assignments", aid); if (!a) err(404, "Assignment not found"); requireMember(a!.class_id, u); }
+  T("focus_sessions").push({ id: uid(), user_id: u.id, assignment_id: aid, minutes: m, ended_at: iso(now()) }); return focusSummary(u); });
+on("GET", "/api/focus/summary", (_, c) => focusSummary(c.u()));
+
+/* your data */
+on("GET", "/api/auth/export", (_, c) => {
+  const u = c.u(); const strip = (r: Row) => { const o = { ...r }; for (const k of ["password_hash", "stored_path", "path", "face_embedding", "calendar_token", "token_hash"]) delete o[k]; return o; };
+  const mine = (t: string, k: string) => T(t).filter((r) => r[k] === u.id).map(strip);
+  const data = { exported_at: iso(now()), profile: profileOut(u), face_template_stored: !!u.face_embedding, profile_photo_stored: !!u.photo_path,
+    class_memberships: mine("class_members", "user_id"), submissions: mine("submissions", "student_id"), grades: mine("grades", "student_id"),
+    extension_requests: mine("extensions", "student_id"), re_evaluation_requests: mine("appeals", "student_id"), comments: mine("comments", "author_id"),
+    focus_sessions: mine("focus_sessions", "user_id"), notifications: mine("notifications", "user_id") };
+  return file(JSON.stringify(data, null, 2), "application/json", "academia360-my-data.json");
+});
+
 /* --- classes --- */
 const COLORS = ["indigo", "emerald", "amber", "rose", "sky", "violet", "teal", "orange"];
 on("GET", "/api/classes", (_, c) => {
@@ -907,10 +1031,11 @@ function checkAssignment(b: Row) {
   if (b.opens_at && D(b.opens_at) >= D(b.deadline)) err(422, "The opening time must be before the deadline");
 }
 function applyAssignment(a: Row, b: Row) {
-  const f = ["title", "description", "kind", "max_marks", "opens_at", "deadline", "timezone", "grace_minutes", "penalty_rate", "penalty_mode", "penalty_unit", "day_counting", "rounding", "max_penalty", "min_marks", "hard_cutoff", "allowed_types", "max_file_mb", "max_versions", "graded_version", "status"];
-  const defaults: Row = { description: "", kind: "document", timezone: "Asia/Kolkata", grace_minutes: 0, penalty_rate: 0, penalty_mode: "absolute", penalty_unit: "day", day_counting: "calendar", rounding: "ceil", max_penalty: null, min_marks: 0, opens_at: null, hard_cutoff: null, allowed_types: DEFAULT_TYPES, max_file_mb: 25, max_versions: 10, graded_version: "latest", status: "published" };
+  const f = ["title", "description", "kind", "topic", "max_marks", "opens_at", "deadline", "timezone", "grace_minutes", "penalty_rate", "penalty_mode", "penalty_unit", "day_counting", "rounding", "max_penalty", "min_marks", "hard_cutoff", "allowed_types", "max_file_mb", "max_versions", "graded_version", "status"];
+  const defaults: Row = { description: "", kind: "document", topic: null, timezone: "Asia/Kolkata", grace_minutes: 0, penalty_rate: 0, penalty_mode: "absolute", penalty_unit: "day", day_counting: "calendar", rounding: "ceil", max_penalty: null, min_marks: 0, opens_at: null, hard_cutoff: null, allowed_types: DEFAULT_TYPES, max_file_mb: 25, max_versions: 10, graded_version: "latest", status: "published" };
   for (const k of f) a[k] = b[k] !== undefined ? b[k] : a[k] ?? defaults[k];
   for (const k of ["deadline", "opens_at", "hard_cutoff"]) if (a[k]) a[k] = iso(D(a[k]));
+  a.topic = String(a.topic || "").trim().slice(0, 80) || null;
   if (!a.allowed_types?.length) a.allowed_types = DEFAULT_TYPES;
 }
 function syncCriteria(aid: string, crit: Row[]) {
@@ -998,7 +1123,7 @@ on("POST", "/api/assignments/:id/remind", ([id], c) => {
 });
 on("GET", "/api/assignments/:id/comments", ([id], c) => {
   const u = c.u(); const [a] = assignmentFor(id, u); const staff = new Set(staffIds(a.class_id));
-  return T("comments").filter((x) => x.assignment_id === id).sort((x, y) => x.created_at.localeCompare(y.created_at))
+  return T("comments").filter((x) => x.assignment_id === id && !x.private_student_id).sort((x, y) => x.created_at.localeCompare(y.created_at))
     .map((r) => ({ id: r.id, body: r.body, created_at: r.created_at, author: get("users", r.author_id)?.name, author_id: r.author_id, is_staff: staff.has(r.author_id) }));
 });
 on("POST", "/api/assignments/:id/comments", ([id], c) => {

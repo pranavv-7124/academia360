@@ -4,7 +4,8 @@ import tempfile
 from pathlib import Path
 
 _tmp = Path(tempfile.mkdtemp(prefix="a360test-"))
-os.environ["DATABASE_URL"] = f"sqlite:///{_tmp / 'test.db'}"
+# TEST_DATABASE_URL runs the suite on another database, e.g. a throwaway Postgres; it is wiped first.
+os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{_tmp / 'test.db'}"
 os.environ["STORAGE_DIR"] = str(_tmp / "storage")
 os.environ["SECRET_KEY"] = "test-secret-key-that-is-long-enough-for-hs256"
 os.environ.pop("GEMINI_API_KEY", None)
@@ -14,6 +15,10 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import app  # noqa: E402
+
+if os.environ.get("TEST_DATABASE_URL"):
+    from app.core.db import Base, engine  # noqa: E402
+    Base.metadata.drop_all(engine)
 
 
 @pytest.fixture(scope="session")

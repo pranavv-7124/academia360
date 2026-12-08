@@ -359,7 +359,8 @@ export default function SignupPage({ kind: initialKind }: { kind?: Kind }) {
               <label className="mt-6 flex items-start gap-3 rounded-xl border border-line bg-surface p-4 text-[13px] leading-relaxed text-muted">
                 <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 size-4 accent-(--color-ink-600)" />
                 <span>I agree that {college?.name || "my college"} can check my ID card and photos to confirm who I am and to stop duplicate accounts.
-                  The card and photos are seen only by college admins and deleted once a decision is made; a face template and a small profile photo are kept with my account.</span>
+                  The card and photos are seen only by college admins and deleted once a decision is made; a face template and a small profile photo are kept with my account.
+                  {" "}<Link to="/privacy" target="_blank" className="font-medium text-ink-600 underline underline-offset-2">How my data is used</Link></span>
               </label>
               {error && <p className="mt-4 rounded-lg bg-missing-soft px-3 py-2 text-sm text-missing" role="alert">{error}</p>}
               <div className="mt-6 flex gap-2">

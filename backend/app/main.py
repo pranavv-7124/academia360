@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from app.core import clock
 from app.core.config import get_settings
 from app.core.db import Base, engine
-from app.modules import admin, assignments, auth, classes, extensions, grading, misc, reports, submissions
+from app.modules import admin, assignments, auth, study, classes, extensions, grading, misc, reports, submissions
 
 log = logging.getLogger("academia360")
 settings = get_settings()
@@ -18,7 +18,8 @@ settings = get_settings()
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     import app.models  # noqa: F401  (register tables)
-    Base.metadata.create_all(engine)
+    if settings.auto_create_tables:
+        Base.metadata.create_all(engine)
     if settings.admin_email and settings.admin_password:
         from app.core.db import SessionLocal
         from app.services.accounts import ensure_admin
@@ -49,7 +50,7 @@ async def unhandled(request: Request, exc: Exception):
     return JSONResponse({"detail": "Something went wrong on our side. The error has been logged."}, status_code=500)
 
 
-for r in (auth, admin, classes, assignments, submissions, grading, extensions, reports, misc):
+for r in (auth, admin, study, classes, assignments, submissions, grading, extensions, reports, misc):
     app.include_router(r.router)
 
 

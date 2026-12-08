@@ -9,13 +9,14 @@ import { LazyMotion } from "framer-motion";
 // Animation features load in their own chunk after first paint.
 const motionFeatures = () => import("./lib/motion-features").then((m) => m.default);
 import { AppLayout } from "./components/Layout";
+import { FocusProvider } from "./lib/focus";
 import { VerificationStatusPage } from "./components/Verification";
 import { PageLoader } from "./components/ui";
 import "./index.css";
 import { AuthProvider, useAuth } from "./lib/auth";
 import { ThemeProvider, useTheme } from "./lib/theme";
 import { FirstRunTheme } from "./components/ThemePicker";
-import { AuthPage, Landing, VerifyPage } from "./pages/Public";
+import { AuthPage, PrivacyPage, Landing, VerifyPage } from "./pages/Public";
 
 // Route-level code splitting keeps the first load small on slow connections.
 const AssignmentPage = lazy(() => import("./pages/Assignment"));
@@ -28,6 +29,9 @@ const AuditPage = lazy(() => import("./pages/Other").then((m) => ({ default: m.A
 const Requests = lazy(() => import("./pages/Other").then((m) => ({ default: m.Requests })));
 const SettingsPage = lazy(() => import("./pages/Other").then((m) => ({ default: m.SettingsPage })));
 const SignupPage = lazy(() => import("./pages/Signup"));
+const TodoPage = lazy(() => import("./pages/Study").then((m) => ({ default: m.TodoPage })));
+const CalendarPage = lazy(() => import("./pages/Study").then((m) => ({ default: m.CalendarPage })));
+const FocusPage = lazy(() => import("./pages/Study").then((m) => ({ default: m.FocusPage })));
 const AdminHome = lazy(() => import("./pages/Admin").then((m) => ({ default: m.AdminHome })));
 const AdminVerifications = lazy(() => import("./pages/Admin").then((m) => ({ default: m.Verifications })));
 const AdminPeople = lazy(() => import("./pages/Admin").then((m) => ({ default: m.People })));
@@ -93,12 +97,16 @@ function App() {
       <Route path="/welcome" element={<PublicOnly><Landing /></PublicOnly>} />
       <Route path="/login" element={<PublicOnly><AuthPage /></PublicOnly>} />
       <Route path="/register" element={<Navigate to="/signup" replace />} />
+      <Route path="/privacy" element={<PrivacyPage />} />
       <Route path="/signup" element={<Suspense fallback={<PageLoader />}><SignupPage kind="student" /></Suspense>} />
       <Route path="/signup/teacher" element={<Suspense fallback={<PageLoader />}><SignupPage kind="teacher-request" /></Suspense>} />
       <Route path="/join/staff" element={<Suspense fallback={<PageLoader />}><SignupPage kind="teacher-invite" /></Suspense>} />
       {!user && <Route path="/verify/:receiptId?" element={<VerifyRoute />} />}
-      <Route element={<Guard><AppLayout /></Guard>}>
+      <Route element={<Guard><FocusProvider><AppLayout /></FocusProvider></Guard>}>
         <Route index element={<Home />} />
+        <Route path="todo" element={<TodoPage />} />
+        <Route path="calendar" element={<CalendarPage />} />
+        <Route path="focus" element={<FocusPage />} />
         <Route path="admin/verifications" element={<AdminVerifications />} />
         <Route path="admin/people" element={<AdminPeople />} />
         <Route path="admin/invites" element={<AdminInvites />} />

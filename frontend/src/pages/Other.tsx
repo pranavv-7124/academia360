@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarX2, CheckCircle2, Inbox, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
+import { CalendarX2, CheckCircle2, Download, Inbox, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { Avatar, Button, Empty, ErrorState, Field, Input, Modal, PageLoader, Panel, Section, Select, StatePill, Tabs, Textarea, cx } from "../components/ui";
-import { api } from "../lib/api";
+import { api, download } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useTheme } from "../lib/theme";
 import { ThemeCards } from "../components/ThemePicker";
@@ -12,7 +12,7 @@ import { College } from "./Admin";
 import { fmtDate, fmtExact, fromLocalInput, relative, TIMEZONES, toLocalInput } from "../lib/format";
 import { describe } from "./Assignment";
 
-export function Requests() {
+export function Requests({ embedded = false }: { embedded?: boolean }) {
   const { user } = useAuth();
   const staff = user?.role !== "student";
   const [tab, setTab] = useState<"pending" | "all">("pending");
@@ -26,7 +26,7 @@ export function Requests() {
     .sort((x, y) => +new Date(y.created_at) - +new Date(x.created_at));
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold tracking-tight">{staff ? "Requests" : "My requests"}</h1>
+      {!embedded && <h1 className="text-2xl font-bold tracking-tight">{staff ? "Requests" : "My requests"}</h1>}
       <Tabs value={tab} onChange={setTab} items={[{ value: "pending", label: staff ? "Waiting for you" : "Open" }, { value: "all", label: "All" }]} />
       {items.length === 0 ? <Empty icon={<Inbox className="size-8" />} title={tab === "pending" ? "Nothing waiting" : "No requests yet"}>
         {staff ? "Extension, exemption and re-evaluation requests from students show up here." : "You can request an extension or re-evaluation from any assignment page."}</Empty> : (
@@ -194,6 +194,12 @@ export function SettingsPage() {
             ))}
           </dl>
           <p className="mt-4 text-xs text-muted">These details come from your verified ID card and your college's records. Ask your college admin if something is wrong.</p>
+        </Panel>
+      </Section>
+      <Section title="Your data">
+        <Panel className="flex flex-wrap items-center justify-between gap-4 p-5">
+          <p className="max-w-lg text-sm text-muted">Download everything Academia 360 stores about you as a JSON file: profile, submissions, grades, requests, comments and focus sessions. <Link to="/privacy" className="font-medium text-ink-600 hover:underline">Privacy and data</Link></p>
+          <Button variant="secondary" icon={<Download className="size-4" />} onClick={() => download("/api/auth/export", "academia360-my-data.json")}>Download my data</Button>
         </Panel>
       </Section>
       <Section title="Password">

@@ -35,7 +35,7 @@ def assignment_out(a: Assignment, **extra) -> dict:
     return {
         "id": a.id, "class_id": a.class_id, "title": a.title, "description": a.description, "kind": a.kind,
         "max_marks": num(a.max_marks), "opens_at": a.opens_at, "deadline": a.deadline, "timezone": a.timezone,
-        "status": a.status, "created_at": a.created_at,
+        "status": a.status, "topic": a.topic, "created_at": a.created_at,
         "policy": {
             "grace_minutes": a.grace_minutes, "penalty_rate": num(a.penalty_rate), "penalty_mode": a.penalty_mode,
             "penalty_unit": a.penalty_unit, "day_counting": a.day_counting, "rounding": a.rounding,

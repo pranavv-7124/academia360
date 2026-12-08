@@ -53,6 +53,7 @@ class AssignmentIn(BaseModel):
     max_versions: int = Field(default=10, ge=1, le=50)
     graded_version: Literal["latest", "latest_on_time"] = "latest"
     status: Literal["draft", "published"] = "published"
+    topic: str | None = Field(default=None, max_length=80)
     criteria: list[CriterionIn] = Field(default_factory=list)
 
     @field_validator("deadline", "opens_at", "hard_cutoff")
@@ -113,6 +114,7 @@ class CommentIn(BaseModel):
 
 def _apply(a: Assignment, body: AssignmentIn):
     data = body.model_dump(exclude={"criteria", "change_reason"})
+    data["topic"] = (data.get("topic") or "").strip() or None
     for k, v in data.items():
         setattr(a, k, v)
     if not a.allowed_types:
@@ -321,7 +323,8 @@ def remind_pending(assignment_id: str, user: User = Depends(current_user), db: S
 @router.get("/assignments/{assignment_id}/comments")
 def list_comments(assignment_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     a, _ = _get(db, assignment_id, user)
-    rows = db.execute(select(Comment).where(Comment.assignment_id == a.id).order_by(Comment.created_at)).scalars().all()
+    rows = db.execute(select(Comment).where(Comment.assignment_id == a.id, Comment.private_student_id.is_(None))
+                      .order_by(Comment.created_at)).scalars().all()
     staff_ids = {m.user_id for m in db.execute(select(ClassMember).where(ClassMember.class_id == a.class_id,
                                                                           ClassMember.role.in_(["teacher", "ta"]))).scalars()}
     return [{"id": r.id, "body": r.body, "created_at": r.created_at, "author": r.author.name,
@@ -339,6 +342,45 @@ def add_comment(assignment_id: str, body: CommentIn, user: User = Depends(curren
         notify(db, staff, "comment.new", f"{user.name} asked about {a.title}", body.body[:140], link=f"/assignments/{a.id}")
     else:
         notify(db, _student_ids(db, a.class_id), "comment.new", f"Teacher replied on {a.title}", body.body[:140], link=f"/assignments/{a.id}")
+    db.commit()
+    return {"id": c.id}
+
+
+def _private_thread(db: Session, a: Assignment, role: str, user: User, student_id: str | None) -> str:
+    """Which student's private conversation this is. Students only ever see their own."""
+    if role == "student":
+        return user.id
+    member = db.execute(select(ClassMember).where(ClassMember.class_id == a.class_id, ClassMember.user_id == student_id,
+                                                  ClassMember.role == "student")).scalar_one_or_none() if student_id else None
+    if not member:
+        raise HTTPException(422, "Choose a student in this class.")
+    return student_id
+
+
+@router.get("/assignments/{assignment_id}/private")
+def private_comments(assignment_id: str, student_id: str | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    a, role = _get(db, assignment_id, user)
+    sid = _private_thread(db, a, role, user, student_id)
+    rows = db.execute(select(Comment).where(Comment.assignment_id == a.id, Comment.private_student_id == sid)
+                      .order_by(Comment.created_at)).scalars().all()
+    return [{"id": r.id, "body": r.body, "created_at": r.created_at, "author": r.author.name, "author_id": r.author_id,
+             "is_staff": r.author_id != sid} for r in rows]
+
+
+@router.post("/assignments/{assignment_id}/private")
+def add_private_comment(assignment_id: str, body: CommentIn, student_id: str | None = None, user: User = Depends(current_user),
+                        db: Session = Depends(get_db)):
+    a, role = _get(db, assignment_id, user)
+    sid = _private_thread(db, a, role, user, student_id)
+    c = Comment(class_id=a.class_id, assignment_id=a.id, author_id=user.id, body=body.body, private_student_id=sid)
+    db.add(c)
+    if role == "student":
+        staff = [m.user_id for m in db.execute(select(ClassMember).where(ClassMember.class_id == a.class_id,
+                                                                          ClassMember.role.in_(["teacher", "ta"]))).scalars()]
+        notify(db, staff, "comment.private", f"Private comment from {user.name} on {a.title}", body.body[:140],
+               link=f"/assignments/{a.id}/grade/{user.id}")
+    else:
+        notify(db, [sid], "comment.private", f"{user.name} replied privately on {a.title}", body.body[:140], link=f"/assignments/{a.id}")
     db.commit()
     return {"id": c.id}
 

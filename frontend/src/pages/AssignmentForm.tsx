@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Button, ErrorState, Field, Input, Modal, PageLoader, Panel, Select, StatePill, Textarea, cx } from "../components/ui";
+import { TopicInput } from "../components/Classwork";
 import { api } from "../lib/api";
 import { duration, fmtDate, fromLocalInput, marks, TIMEZONES, toLocalInput } from "../lib/format";
 import { policySentences } from "./Assignment";
@@ -32,7 +33,7 @@ function FormBody({ classId, initial }: { classId: string; initial?: any }) {
   const qc = useQueryClient();
   const tz0 = initial?.timezone || "Asia/Kolkata";
   const [f, setF] = useState(() => ({
-    title: initial?.title || "", description: initial?.description || "", kind: initial?.kind || "document",
+    title: initial?.title || "", description: initial?.description || "", kind: initial?.kind || "document", topic: initial?.topic || "",
     max_marks: initial?.max_marks ?? 20, timezone: tz0,
     deadline: initial ? toLocalInput(initial.deadline, tz0) : defaultDeadline(tz0),
     opens_at: initial?.opens_at ? toLocalInput(initial.opens_at, tz0) : "",
@@ -57,7 +58,7 @@ function FormBody({ classId, initial }: { classId: string; initial?: any }) {
   const isPublished = initial && initial.status !== "draft";
 
   const payload = (status: "draft" | "published", change_reason?: string) => ({
-    title: f.title, description: f.description, kind: f.kind, max_marks: Number(f.max_marks), timezone: f.timezone,
+    title: f.title, description: f.description, kind: f.kind, topic: f.topic.trim() || null, max_marks: Number(f.max_marks), timezone: f.timezone,
     deadline: fromLocalInput(f.deadline, f.timezone), opens_at: f.opens_at ? fromLocalInput(f.opens_at, f.timezone) : null,
     hard_cutoff: f.hard_cutoff ? fromLocalInput(f.hard_cutoff, f.timezone) : null,
     grace_minutes: Number(f.grace_minutes) || 0, penalty_rate: Number(f.penalty_rate) || 0, penalty_mode: f.penalty_mode,
@@ -111,6 +112,7 @@ function FormBody({ classId, initial }: { classId: string; initial?: any }) {
         <div className="space-y-6">
           <Panel className="space-y-4 p-5">
             <Field label="Title"><Input value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="ER Diagram: Library System" autoFocus={!initial} /></Field>
+            <Field label="Topic (optional)" hint="Groups classwork into a course outline, like units or modules."><TopicInput classId={classId} value={f.topic} onChange={(v) => set("topic", v)} /></Field>
             <Field label="Instructions"><Textarea rows={6} value={f.description} onChange={(e) => set("description", e.target.value)} placeholder="What students should do, and what to submit" /></Field>
             <div className="grid gap-4 sm:grid-cols-3">
               <Field label="Type">

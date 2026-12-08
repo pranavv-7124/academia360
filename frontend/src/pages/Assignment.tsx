@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Countdown } from "../components/Countdown";
 import { Receipt, type Sub } from "../components/Receipt";
 import { Avatar, Button, Empty, ErrorState, Field, Input, Modal, PageLoader, Panel, ProgressBar, Section, Select, StatePill, Tabs, Textarea, cx } from "../components/ui";
+import { PrivateComments } from "../components/Classwork";
 import { api, DEMO, download, uploadWithProgress } from "../lib/api";
 import { bytes, duration, fmtDate, fmtExact, fmtDay, fromLocalInput, marks, relative, toLocalInput } from "../lib/format";
 
@@ -101,6 +102,7 @@ function StudentWorkspace({ a }: { a: any }) {
               {!released && <WhatIf a={a} />}
             </Panel>
           </Section>
+          <PrivateComments assignmentId={a.id} />
           <Discussion assignmentId={a.id} />
         </div>
 

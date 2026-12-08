@@ -187,8 +187,13 @@ def main():
 
         rubric = lambda *parts: [{"title": p[0], "description": p[1], "max_marks": p[2]} for p in parts]
 
+        TOPICS = {"ER Diagram: Library System": "Unit 1: Data modelling", "Normalisation Worksheet": "Unit 2: Normalisation",
+                  "SQL Lab 3: Joins and Aggregates": "Unit 3: SQL", "Mini Project Proposal": "Mini project",
+                  "Transactions Case Study": "Unit 4: Transactions", "CPU Scheduling Analysis": "Unit 2: Process scheduling",
+                  "Deadlock Detection Program": "Unit 3: Deadlocks"}
+
         def make(cls, title, days_from_now, desc, crit, max_marks=20, **policy):
-            body = {"title": title, "description": desc, "max_marks": max_marks,
+            body = {"title": title, "description": desc, "max_marks": max_marks, "topic": TOPICS.get(title),
                     "deadline": (NOW + timedelta(days=days_from_now)).replace(hour=18, minute=29).isoformat(),
                     "timezone": "Asia/Kolkata", "grace_minutes": 15, "penalty_rate": 1, "max_penalty": 10, "min_marks": 0,
                     "allowed_types": ["pdf", "docx", "txt", "sql", "zip", "py"], "criteria": crit}
@@ -318,9 +323,37 @@ def main():
         c.post(f"/api/classes/{dbms['id']}/announcements", headers={"Authorization": f"Bearer {T}"},
                json={"body": "Mini project demos will be held in Lab 2 during the last week of December."})
         clock.freeze(NOW - timedelta(hours=3))
+        seed_study(c, T, studs, dbms, os_, a3, a4, b2)
         seed_verification_queue(studs)
         clock.freeze(None)
         print("Seeded. Admin: admin@demo.edu · Teacher: meera@demo.edu · Student: arjun@demo.edu (password demo1234)")
+
+
+def seed_study(c, T, studs, dbms, os_, a3, a4, b2):
+    """Study materials, a private conversation and a few days of focus sessions."""
+    H = lambda tok: {"Authorization": f"Bearer {tok}"}  # noqa: E731
+    mats = [
+        (dbms, "Unit 1 slides: ER modelling", "Unit 1: Data modelling", "Go through slides 12 to 30 before the lab.",
+         "https://www.youtube.com/results?search_query=er+diagram+tutorial", ("unit1-er-modelling.pdf", "Unit 1: ER modelling. Entities, attributes, keys, relationships, cardinality, weak entities.")),
+        (dbms, "Normal forms cheat sheet", "Unit 2: Normalisation", "One page summary of 1NF to BCNF with examples.", "",
+         ("normal-forms-cheat-sheet.pdf", "1NF: atomic values. 2NF: no partial dependency. 3NF: no transitive dependency. BCNF: every determinant is a key.")),
+        (dbms, "SQL practice database", "Unit 3: SQL", "Load this into MySQL or SQLite and try the lab questions first.", "", None),
+        (os_, "Scheduling algorithms notes", "Unit 2: Process scheduling", "Worked examples for FCFS, SJF, SRTF and Round Robin.", "", None),
+    ]
+    for cls, title, topic, body, link, file in mats:
+        files = [("files", (file[0], pdf(file[1], title), "application/pdf"))] if file else []
+        c.post(f"/api/classes/{cls['id']}/materials", headers=H(T), data={"title": title, "topic": topic, "body": body, "links": link}, files=files)
+    arjun = studs[0]
+    c.post(f"/api/assignments/{a4['id']}/private", headers=H(arjun["token"]),
+           json={"body": "Ma'am, can our mini project use MongoDB instead of MySQL, or does it have to be relational?"})
+    c.post(f"/api/assignments/{a4['id']}/private?student_id={arjun['user']['id']}", headers=H(T),
+           json={"body": "Keep it relational for this course, since the proposal is marked on the ER design. You can add MongoDB for logs if you want."})
+    base = clock.now()
+    for day, mins, a in [(6, 50, a3), (5, 25, None), (3, 75, a3), (2, 25, a4), (1, 50, a4), (0, 25, b2)]:
+        for k in range(mins // 25):
+            clock.freeze(base - timedelta(days=day, hours=2 + k))
+            c.post("/api/focus", headers=H(arjun["token"]), json={"minutes": 25, "assignment_id": a["id"] if a else None})
+    clock.freeze(base)
 
 
 def seed_verification_queue(studs):

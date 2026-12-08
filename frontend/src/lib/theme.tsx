@@ -1,21 +1,28 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
-export type ThemeId = "classic" | "midnight" | "aurora" | "graphite";
+export type ThemeId = "notebook" | "library" | "chalkboard" | "lofi";
 export const THEMES: { id: ThemeId; name: string; blurb: string; dark: boolean; c: { bg: string; panel: string; side: string; accent: string; hi: string; ink: string; line: string } }[] = [
-  { id: "classic", name: "Classic", blurb: "Bright paper and fountain-pen blue", dark: false, c: { bg: "#f5f6f8", panel: "#ffffff", side: "#1b2236", accent: "#2639a8", hi: "#e8a317", ink: "#1b2236", line: "#e3e6ec" } },
-  { id: "midnight", name: "Midnight", blurb: "Deep navy with electric blue", dark: true, c: { bg: "#0b1020", panel: "#121933", side: "#070b18", accent: "#4f6bff", hi: "#f0b93c", ink: "#e7ebf7", line: "#232c4d" } },
-  { id: "aurora", name: "Aurora", blurb: "Night violet with a cyan glow", dark: true, c: { bg: "#0d0b17", panel: "#16132a", side: "#08060f", accent: "#7c5cff", hi: "#22d3ee", ink: "#ece9fb", line: "#2a2545" } },
-  { id: "graphite", name: "Graphite", blurb: "Neutral dark with sky blue", dark: true, c: { bg: "#101113", panel: "#18191c", side: "#0a0b0c", accent: "#0284c7", hi: "#f59e0b", ink: "#ececee", line: "#2a2c31" } },
+  { id: "notebook", name: "Notebook", blurb: "Ruled paper, ballpoint blue, a highlighter for deadlines", dark: false, c: { bg: "#f6f7fb", panel: "#ffffff", side: "#1c2340", accent: "#2b48b8", hi: "#f4c430", ink: "#1d2433", line: "#dfe3ee" } },
+  { id: "library", name: "Library", blurb: "Warm reading room, green lamp, walnut shelves", dark: false, c: { bg: "#f3ede1", panel: "#fbf7ef", side: "#2b201a", accent: "#2f6b4f", hi: "#c98a1b", ink: "#2a211b", line: "#e2d8c6" } },
+  { id: "chalkboard", name: "Chalkboard", blurb: "Classroom green with chalk blue and yellow", dark: true, c: { bg: "#1f2b26", panel: "#26352f", side: "#2a1f17", accent: "#2f7fb5", hi: "#f2d16b", ink: "#eef1e8", line: "#36483f" } },
+  { id: "lofi", name: "Lo-fi night", blurb: "Late-night desk lamp, dusk purple, soft peach", dark: true, c: { bg: "#1b1a2e", panel: "#24223b", side: "#12111f", accent: "#c95441", hi: "#ffcf70", ink: "#efeaf7", line: "#36334f" } },
 ];
+const LEGACY: Record<string, ThemeId> = { classic: "notebook", midnight: "chalkboard", aurora: "lofi", graphite: "chalkboard" };
 const KEY = "a360.theme";
-const read = (): ThemeId | null => { try { return (localStorage.getItem(KEY) as ThemeId) || null; } catch { return null; } };
+const read = (): ThemeId | null => {
+  try {
+    const v = localStorage.getItem(KEY);
+    if (!v) return null;
+    return (THEMES.some((t) => t.id === v) ? v : LEGACY[v] || null) as ThemeId | null;
+  } catch { return null; }
+};
 
 type Ctx = { theme: ThemeId; chosen: boolean; setTheme: (t: ThemeId) => void; isDark: boolean };
 const C = createContext<Ctx | null>(null);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [stored, setStored] = useState<ThemeId | null>(read);
-  const theme = stored ?? "classic";
+  const theme = stored ?? "notebook";
   useEffect(() => { document.documentElement.setAttribute("data-a360-theme", theme); }, [theme]);
   const setTheme = (t: ThemeId) => { try { localStorage.setItem(KEY, t); } catch { /* storage unavailable */ } setStored(t); };
   return <C.Provider value={{ theme, chosen: stored !== null, setTheme, isDark: THEMES.find((x) => x.id === theme)!.dark }}>{children}</C.Provider>;
