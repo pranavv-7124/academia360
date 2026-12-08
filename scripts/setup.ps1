@@ -44,7 +44,30 @@ if ($hasNvidia) {
 
 Step "Installing the app and model libraries"
 & $venvPy -m pip install -r backend\requirements.txt -r backend\requirements-dev.txt -r ml\requirements.txt
+if ($LASTEXITCODE -ne 0) { Warn "Installing the Python libraries failed; see the messages above."; exit 1 }
 Ok "Python libraries installed"
+
+Step "Checking that Windows lets the libraries load"
+$results = & $venvPy scripts\check_libs.py
+$blocked = @($results | Where-Object { $_ -like "blocked *" } | ForEach-Object { ($_ -split " ")[1] })
+if ($blocked -contains "sqlalchemy") {
+    # SQLAlchemy works without its compiled speed-ups: reinstall the plain-Python version
+    Ok "Windows blocked SQLAlchemy's compiled part; switching to its plain-Python version"
+    $env:DISABLE_SQLALCHEMY_CEXT = "1"
+    $ver = & $venvPy -c "from importlib.metadata import version; print(version('sqlalchemy'))"
+    & $venvPy -m pip install --force-reinstall --no-deps --no-binary sqlalchemy --no-cache-dir "sqlalchemy==$ver"
+    Remove-Item Env:DISABLE_SQLALCHEMY_CEXT
+    $results = & $venvPy scripts\check_libs.py
+    $blocked = @($results | Where-Object { $_ -like "blocked *" } | ForEach-Object { ($_ -split " ")[1] })
+}
+$results | ForEach-Object { if ($_ -like "ok *") { Ok $_ } else { Warn $_ } }
+if ($blocked.Count -gt 0) {
+    Warn ""
+    Warn ("Windows is blocking: " + ($blocked -join ", ") + ".")
+    Warn "This is usually Smart App Control (Windows Security > App & browser control > Smart App Control)."
+    Warn "Send these lines to whoever is helping you; nothing else in setup will work until they load."
+    exit 1
+}
 
 Step "Checking Tesseract OCR (reads scanned pages)"
 $tess = Get-Command tesseract -ErrorAction SilentlyContinue
@@ -70,8 +93,13 @@ if (-not (Test-Path "backend\.env")) { Copy-Item backend\.env.example backend\.e
 Push-Location backend
 & $venvPy -m app.services.faces --download
 # New tables are created when the backend starts; a fresh copy gets the demo college, classes and students.
-if (-not (Test-Path "academia360.db")) { & $venvPy seed_demo.py } else { Ok "Keeping your existing database" }
+$dbOk = $true
+if (-not (Test-Path "academia360.db")) {
+    & $venvPy seed_demo.py
+    if ($LASTEXITCODE -ne 0) { $dbOk = $false; Remove-Item academia360.db -ErrorAction SilentlyContinue }
+} else { Ok "Keeping your existing database" }
 Pop-Location
+if (-not $dbOk) { Warn "Creating the demo data failed; see the messages above."; exit 1 }
 Ok "Database ready"
 
 Write-Host ""
