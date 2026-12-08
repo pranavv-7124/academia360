@@ -135,7 +135,7 @@ function Workspace({ d }: { d: any }) {
       {d.appeals.filter((p: any) => p.status === "open").map((p: any) => (
         <div key={p.id} className="flex gap-3 rounded-xl border border-marigold-400/50 bg-marigold-100 px-4 py-3 text-sm">
           <TriangleAlert className="size-4 shrink-0 text-marigold-700" />
-          <p><b>Re-evaluation requested:</b> {p.message} <Link to="/requests" className="font-medium text-ink-600 hover:underline">Respond in Requests</Link></p>
+          <p><b>Mark query:</b> {p.message} <Link to={`/requests?tab=queries&id=${p.id}`} className="font-medium text-ink-600 hover:underline">Answer it</Link></p>
         </div>
       ))}
 
@@ -189,11 +189,21 @@ function Workspace({ d }: { d: any }) {
                     {ai.legibility && <span>{ai.legibility}</span>}
                     {ai.confidence && <span className={cx(ai.confidence === "low" && "font-medium text-late")}>{ai.confidence} confidence</span>}
                     {ai.pages_read && <span>read {ai.pages_read} page image{ai.pages_read > 1 ? "s" : ""}</span>}
+                    <span className="capitalize">{ai.style || a.marking_style || "moderate"} marking</span>
                   </div>
+                  <p className="text-[11px] text-muted">{ai.model}{ai.second_model && <> · cross-checked with {ai.second_model}</>}</p>
                   {ai.confidence === "low" && <p className="rounded-lg bg-late-soft px-2.5 py-1.5 text-xs text-late">Low confidence: check this one carefully before saving.</p>}
+                  {ai.needs_check && <p className="rounded-lg bg-late-soft px-2.5 py-1.5 text-xs text-late">Parts of this submission were hard to read. Nothing was deducted for what couldn't be read; please check those pages yourself.</p>}
+                  {ai.read_text && (
+                    <details className="rounded-lg border border-line px-2.5 py-1.5 text-[12px]">
+                      <summary className="cursor-pointer text-muted">What was read from the scanned pages</summary>
+                      <p className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap">{ai.read_text}</p>
+                    </details>
+                  )}
                   {ai.criteria.map((c: any) => (
                     <div key={c.id} className="rounded-lg bg-paper p-2.5 text-[13px]">
                       <div className="flex justify-between gap-2"><span className="font-medium">{c.title}</span><span className="shrink-0 num">{marks(c.score)}/{marks(c.max)}</span></div>
+                      {c.needs_check && <p className="mt-1 text-[12px] font-medium text-late">The two checks disagree here{c.first_opinion != null ? ` (${marks(c.first_opinion)} and ${marks(c.second_opinion)})` : ""}. Please look at this one.</p>}
                       {c.reasoning && <p className="mt-1 text-muted">{c.reasoning}</p>}
                       {c.evidence.map((e: string, i: number) => <p key={i} className="mt-1 border-l-2 border-ink-300 pl-2 italic">"{e}"</p>)}
                       {c.read_from_image && <p className="mt-1 text-[11px] text-muted">Quoted from the page image</p>}

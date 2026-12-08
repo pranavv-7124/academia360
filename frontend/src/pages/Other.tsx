@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarX2, CheckCircle2, Download, Inbox, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
 import { NotesReviewQueue } from "../components/Community";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { MarkQueries } from "../components/MarkQueries";
 import { toast } from "sonner";
 import { Avatar, Button, Empty, ErrorState, Field, Input, Modal, PageLoader, Panel, Section, Select, StatePill, Tabs, Textarea, cx } from "../components/ui";
 import { api, download } from "../lib/api";
@@ -16,22 +17,45 @@ import { describe } from "./Assignment";
 export function Requests({ embedded = false }: { embedded?: boolean }) {
   const { user } = useAuth();
   const staff = user?.role !== "student";
+  const [params, setParams] = useSearchParams();
+  const section = params.get("tab") || "queries";
+  const counts = useQuery({ queryKey: ["appeals", "inbox"], queryFn: () => api<any[]>("/api/appeals"), enabled: staff });
+  const review = useQuery({ queryKey: ["notes-review"], queryFn: () => api<any[]>("/api/notes/review"), enabled: staff });
+  const extOpen = useQuery({ queryKey: ["extensions", "pending"], queryFn: () => api<any[]>("/api/extensions?status=pending"), enabled: staff });
+  if (!staff) return <RequestList embedded={embedded} staff={false} />;
+  const go = (v: string) => { const n = new URLSearchParams(); n.set("tab", v); setParams(n, { replace: true }); };
+  return (
+    <div className="space-y-5">
+      {!embedded && <h1 className="text-2xl font-bold tracking-tight">Requests</h1>}
+      <Tabs value={section} onChange={go} items={[
+        { value: "queries", label: "Mark queries", count: (counts.data || []).filter((p) => p.status === "open").length || undefined },
+        { value: "time", label: "Time and penalties", count: extOpen.data?.length || undefined },
+        { value: "notes", label: "Notes to approve", count: review.data?.length || undefined },
+      ]} />
+      {section === "queries" && <MarkQueries />}
+      {section === "time" && <RequestList embedded staff onlyExtensions />}
+      {section === "notes" && (review.data?.length ? <NotesReviewQueue /> :
+        <Empty icon={<Inbox className="size-8" />} title="No notes waiting">Notes students share appear here until you approve them.</Empty>)}
+    </div>
+  );
+}
+
+function RequestList({ embedded, staff, onlyExtensions = false }: { embedded: boolean; staff: boolean; onlyExtensions?: boolean }) {
   const [tab, setTab] = useState<"pending" | "all">("pending");
   const ext = useQuery({ queryKey: ["extensions", tab], queryFn: () => api(`/api/extensions${tab === "pending" ? "?status=pending" : ""}`) });
-  const app = useQuery({ queryKey: ["appeals", tab], queryFn: () => api(`/api/appeals${tab === "pending" ? "?status=open" : ""}`) });
+  const app = useQuery({ queryKey: ["appeals", tab], queryFn: () => api(`/api/appeals${tab === "pending" ? "?status=open" : ""}`), enabled: !onlyExtensions });
   const [deciding, setDeciding] = useState<any>(null);
   const [resolving, setResolving] = useState<any>(null);
-  if (ext.isLoading || app.isLoading) return <PageLoader />;
+  if (ext.isLoading || (!onlyExtensions && app.isLoading)) return <PageLoader />;
   if (ext.error) return <ErrorState error={ext.error} />;
-  const items = [...(ext.data || []).map((e: any) => ({ ...e, type: "ext" })), ...(app.data || []).map((p: any) => ({ ...p, type: "appeal" }))]
+  const items = [...(ext.data || []).map((e: any) => ({ ...e, type: "ext" })), ...(onlyExtensions ? [] : app.data || []).map((p: any) => ({ ...p, type: "appeal" }))]
     .sort((x, y) => +new Date(y.created_at) - +new Date(x.created_at));
   return (
     <div className="space-y-6">
-      {!embedded && <h1 className="text-2xl font-bold tracking-tight">{staff ? "Requests" : "My requests"}</h1>}
-      {staff && <NotesReviewQueue />}
+      {!embedded && !staff && <h1 className="text-2xl font-bold tracking-tight">My requests</h1>}
       <Tabs value={tab} onChange={setTab} items={[{ value: "pending", label: staff ? "Waiting for you" : "Open" }, { value: "all", label: "All" }]} />
       {items.length === 0 ? <Empty icon={<Inbox className="size-8" />} title={tab === "pending" ? "Nothing waiting" : "No requests yet"}>
-        {staff ? "Extension, exemption and re-evaluation requests from students show up here." : "You can request an extension or re-evaluation from any assignment page."}</Empty> : (
+        {staff ? "Requests for more time or to waive a late penalty show up here." : "You can ask for more time, or ask about your marks, from any assignment page."}</Empty> : (
         <Panel className="divide-y divide-line">
           {items.map((it: any) => (
             <div key={it.id} className="flex flex-wrap items-start gap-4 px-5 py-4">
@@ -39,7 +63,7 @@ export function Requests({ embedded = false }: { embedded?: boolean }) {
               <div className="min-w-0 flex-1">
                 <p className="text-sm">
                   <span className="font-medium">{staff ? it.student.name : "You"}</span>{" "}
-                  {it.type === "appeal" ? "asked for re-evaluation of" : it.kind === "exemption" ? "asked to waive the late penalty on" : it.initiated_by_teacher ? "received an extension on" : "asked for more time on"}{" "}
+                  {it.type === "appeal" ? "asked about the marks for" : it.kind === "exemption" ? "asked to waive the late penalty on" : it.initiated_by_teacher ? "received an extension on" : "asked for more time on"}{" "}
                   <Link to={`/assignments/${it.assignment_id}`} className="font-medium text-ink-600 hover:underline">{it.assignment}</Link>
                 </p>
                 {it.type === "ext" && it.kind === "extension" && it.requested_deadline && (
@@ -52,9 +76,7 @@ export function Requests({ embedded = false }: { embedded?: boolean }) {
               <div className="flex items-center gap-2">
                 <StatePill state={it.status} label={it.status === "pending" ? "Pending" : undefined} />
                 {staff && it.type === "ext" && it.status === "pending" && <Button size="sm" onClick={() => setDeciding(it)}>Decide</Button>}
-                {staff && it.type === "appeal" && it.status === "open" && <>
-                  <Link to={`/assignments/${it.assignment_id}/grade/${it.student.id}`}><Button size="sm" variant="secondary">Open grade</Button></Link>
-                  <Button size="sm" onClick={() => setResolving(it)}>Respond</Button></>}
+                {staff && it.type === "appeal" && it.status === "open" && <Button size="sm" onClick={() => setResolving(it)}>Respond</Button>}
               </div>
             </div>
           ))}

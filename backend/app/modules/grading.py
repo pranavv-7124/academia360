@@ -39,11 +39,14 @@ class ReleaseIn(BaseModel):
 
 class AppealIn(BaseModel):
     message: str = Field(min_length=10, max_length=5000)
+    criteria: list[str] = Field(default_factory=list, max_length=50)
 
 
 class ResolveIn(BaseModel):
     status: str = Field(pattern="^(resolved|rejected)$")
     response: str = Field(min_length=2, max_length=5000)
+    criteria_scores: dict[str, Decimal] | None = None  # new marks per criterion, when the teacher changes them
+    awarded: Decimal | None = Field(default=None, ge=0)  # new total, for assignments without a rubric
 
 
 def _staff_assignment(db: Session, assignment_id: str, user: User) -> Assignment:
@@ -75,7 +78,7 @@ def grading_workspace(assignment_id: str, student_id: str, user: User = Depends(
     appeals = db.execute(select(Appeal).where(Appeal.assignment_id == a.id, Appeal.student_id == student.id)
                          .order_by(Appeal.created_at.desc())).scalars().all()
     return {
-        "assignment": assignment_out(a),
+        "assignment": assignment_out(a, staff=True),
         "student": user_out(student),
         "assessment": assessment_out(r),
         "versions": [submission_out(s, evaluate_submission(db, a, s, pol)) for s in versions],
@@ -168,7 +171,8 @@ def release_grades(assignment_id: str, body: ReleaseIn, user: User = Depends(cur
 
 @router.get("/ai/status")
 def ai_status(user: User = Depends(current_user)):
-    return {"configured": gradesense.is_configured()}
+    from app.services import local_marker
+    return {"configured": gradesense.is_configured(), "cloud": gradesense.provider(), "local": local_marker.info()}
 
 
 @router.post("/assignments/{assignment_id}/grade/{student_id}/ai-suggest")
@@ -184,14 +188,16 @@ def ai_suggest(assignment_id: str, student_id: str, user: User = Depends(current
     data = path.read_bytes() if path.exists() else None
     try:
         suggestion = gradesense.suggest(a.title, a.description, criteria, r.submission.extracted_text or "",
-                                        data, r.submission.content_type)
+                                        data, r.submission.content_type, style=a.marking_style or "moderate",
+                                        filename=r.submission.filename)
     except gradesense.AIUnavailable as exc:
         raise HTTPException(503, str(exc))
     suggestion["generated_at"] = clock.now().isoformat()
     suggestion["submission_id"] = r.submission.id
     r.submission.ai_suggestion = suggestion
     audit.record(db, action="ai.suggestion_generated", entity="assignment", entity_id=a.id, actor_id=user.id,
-                 data={"student_id": student.id, "model": suggestion["model"], "total": suggestion["total"]})
+                 data={"student_id": student.id, "model": suggestion["model"], "total": suggestion["total"],
+                       "style": a.marking_style, "second_model": suggestion.get("second_model")})
     db.commit()
     return suggestion
 
@@ -203,17 +209,32 @@ def create_appeal(assignment_id: str, body: AppealIn, user: User = Depends(curre
         raise HTTPException(404, "Assignment not found")
     g = db.execute(select(Grade).where(Grade.assignment_id == a.id, Grade.student_id == user.id, Grade.status == "released")).scalar_one_or_none()
     if not g:
-        raise HTTPException(422, "You can request re-evaluation after marks are released")
+        raise HTTPException(422, "You can raise a query after marks are released")
     if db.execute(select(Appeal).where(Appeal.assignment_id == a.id, Appeal.student_id == user.id, Appeal.status == "open")).scalar_one_or_none():
-        raise HTTPException(409, "You already have an open request for this assignment")
-    p = Appeal(assignment_id=a.id, student_id=user.id, message=body.message)
+        raise HTTPException(409, "You already have an open query for this assignment")
+    valid = {c.id for c in a.criteria}
+    if set(body.criteria) - valid:
+        raise HTTPException(422, "Unknown rubric criteria in the query")
+    p = Appeal(assignment_id=a.id, student_id=user.id, message=body.message.strip(), criteria=list(dict.fromkeys(body.criteria)))
     db.add(p)
     db.flush()
+    names = [c.title for c in a.criteria if c.id in p.criteria]
     staff = [m.user_id for m in db.execute(select(ClassMember).where(ClassMember.class_id == a.class_id, ClassMember.role.in_(["teacher", "ta"]))).scalars()]
-    notify(db, staff, "appeal.new", f"Re-evaluation request: {a.title}", f"{user.name}: {body.message[:120]}", link=f"/assignments/{a.id}/grade/{user.id}")
-    audit.record(db, action="appeal.created", entity="appeal", entity_id=p.id, actor_id=user.id, data={"assignment_id": a.id})
+    notify(db, staff, "appeal.new", f"Mark query: {a.title}", f"{user.name}{' on ' + ', '.join(names) if names else ''}: {body.message[:110]}",
+           link=f"/requests?tab=queries&id={p.id}")
+    audit.record(db, action="appeal.created", entity="appeal", entity_id=p.id, actor_id=user.id, data={"assignment_id": a.id, "criteria": p.criteria})
     db.commit()
     return {"id": p.id, "status": p.status}
+
+
+def _appeal_summary(db: Session, p: Appeal, a: Assignment) -> dict:
+    g = db.execute(select(Grade).where(Grade.assignment_id == a.id, Grade.student_id == p.student_id)).scalar_one_or_none()
+    titles = {c.id: c.title for c in a.criteria}
+    return {"id": p.id, "assignment_id": a.id, "assignment": a.title, "class_id": a.class_id, "class_name": a.classroom.name,
+            "student": user_out(p.student), "message": p.message, "criteria": [{"id": c, "title": titles.get(c, "Removed criterion")} for c in p.criteria or []],
+            "status": p.status, "response": p.response, "created_at": p.created_at, "resolved_at": p.resolved_at,
+            "awarded": float(g.awarded) if g else None, "max_marks": float(a.max_marks), "outcome": p.outcome,
+            "rechecked": p.ai_recheck is not None}
 
 
 @router.get("/appeals")
@@ -227,20 +248,115 @@ def list_appeals(status: str | None = None, user: User = Depends(current_user), 
     if status:
         q = q.where(Appeal.status == status)
     rows = db.execute(q.order_by(Appeal.created_at.desc())).all()
-    return [{"id": p.id, "assignment_id": a.id, "assignment": a.title, "student": user_out(p.student), "message": p.message,
-             "status": p.status, "response": p.response, "created_at": p.created_at, "resolved_at": p.resolved_at} for p, a in rows]
+    out = [_appeal_summary(db, p, a) for p, a in rows]
+    return sorted(out, key=lambda r: r["status"] != "open")  # open queries first, newest first within each group
+
+
+def _staff_appeal(db: Session, appeal_id: str, user: User) -> tuple[Appeal, Assignment]:
+    p = db.get(Appeal, appeal_id)
+    if not p:
+        raise HTTPException(404, "Query not found")
+    a = db.get(Assignment, p.assignment_id)
+    if class_role(db, a.class_id, user) not in ("teacher", "ta"):
+        raise HTTPException(404, "Query not found")
+    return p, a
+
+
+@router.get("/appeals/{appeal_id}")
+def appeal_detail(appeal_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Everything a teacher needs to answer a mark query in one place."""
+    p, a = _staff_appeal(db, appeal_id, user)
+    student = db.get(User, p.student_id)
+    r = assess(db, a, student)
+    g = r.grade
+    scores = (g.criteria_scores or {}) if g else {}
+    ai = (r.submission.ai_suggestion or {}) if r.submission else {}
+    ai_by = {c["id"]: c for c in ai.get("criteria", [])}
+    re_by = {c["id"]: c for c in (p.ai_recheck or {}).get("criteria", [])}
+    rubric = gradesense.criteria_for(a)
+    history = db.execute(select(Appeal).where(Appeal.assignment_id == a.id, Appeal.student_id == p.student_id, Appeal.id != p.id)
+                         .order_by(Appeal.created_at.desc())).scalars().all()
+    return {
+        **_appeal_summary(db, p, a),
+        "marking_style": a.marking_style,
+        "assessment": assessment_out(r),
+        "feedback": g.feedback if g else "",
+        "rubric": [{"id": c["id"], "title": c["title"], "description": c.get("description"), "max": c["max_marks"],
+                    "questioned": c["id"] in (p.criteria or []) or not p.criteria,
+                    "current": (scores.get(c["id"]) or {}).get("score", float(g.awarded) if g and c["id"] == "overall" else None),
+                    "comment": (scores.get(c["id"]) or {}).get("comment"),
+                    "ai": {k: ai_by[c["id"]].get(k) for k in ("score", "reasoning", "evidence", "missing", "needs_check", "second_opinion")} if c["id"] in ai_by else None,
+                    "recheck": {k: re_by[c["id"]].get(k) for k in ("score", "reasoning", "evidence", "missing", "needs_check")} if c["id"] in re_by else None}
+                   for c in rubric],
+        "ai_model": ai.get("model"), "recheck_model": (p.ai_recheck or {}).get("model"),
+        "submission": {"id": r.submission.id, "filename": r.submission.filename, "content_type": r.submission.content_type,
+                       "page_count": r.submission.page_count, "word_count": r.submission.word_count,
+                       "text": (r.submission.extracted_text or "")[:20000]} if r.submission else None,
+        "earlier": [{"id": h.id, "message": h.message, "status": h.status, "response": h.response, "created_at": h.created_at} for h in history],
+        "ai_configured": gradesense.is_configured(),
+    }
+
+
+@router.post("/appeals/{appeal_id}/recheck")
+def recheck_appeal(appeal_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """A fresh AI reading focused on what the student questioned. The teacher still decides."""
+    p, a = _staff_appeal(db, appeal_id, user)
+    student = db.get(User, p.student_id)
+    r = assess(db, a, student)
+    if not r.submission:
+        raise HTTPException(422, "There is no submission to re-check")
+    from pathlib import Path
+    path = Path(r.submission.stored_path)
+    titles = [c.title for c in a.criteria if c.id in (p.criteria or [])]
+    try:
+        out = gradesense.suggest(a.title, a.description, gradesense.criteria_for(a), r.submission.extracted_text or "",
+                                 path.read_bytes() if path.exists() else None, r.submission.content_type,
+                                 style=a.marking_style or "moderate", filename=r.submission.filename,
+                                 query={"message": p.message, "criteria_titles": titles})
+    except gradesense.AIUnavailable as exc:
+        raise HTTPException(503, str(exc))
+    out["generated_at"] = clock.now().isoformat()
+    p.ai_recheck = out
+    audit.record(db, action="appeal.rechecked", entity="appeal", entity_id=p.id, actor_id=user.id, data={"model": out["model"], "total": out["total"]})
+    db.commit()
+    return appeal_detail(appeal_id, user, db)
 
 
 @router.post("/appeals/{appeal_id}/resolve")
 def resolve_appeal(appeal_id: str, body: ResolveIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    p = db.get(Appeal, appeal_id)
-    if not p:
-        raise HTTPException(404, "Request not found")
-    a = db.get(Assignment, p.assignment_id)
-    if class_role(db, a.class_id, user) not in ("teacher", "ta"):
-        raise HTTPException(404, "Request not found")
-    p.status, p.response, p.resolved_by, p.resolved_at = body.status, body.response, user.id, clock.now()
-    notify(db, [p.student_id], "appeal.resolved", f"Re-evaluation {body.status}: {a.title}", body.response[:140], link=f"/assignments/{a.id}")
-    audit.record(db, action="appeal.resolved", entity="appeal", entity_id=p.id, actor_id=user.id, data={"assignment_id": a.id, "status": body.status})
+    p, a = _staff_appeal(db, appeal_id, user)
+    if p.status != "open":
+        raise HTTPException(409, "This query has already been answered")
+    g = db.execute(select(Grade).where(Grade.assignment_id == a.id, Grade.student_id == p.student_id)).scalar_one_or_none()
+    changed = None
+    if g and (body.criteria_scores or body.awarded is not None):
+        crit = {c.id: c for c in a.criteria}
+        before = {"awarded": float(g.awarded), "criteria": {k: v.get("score") for k, v in (g.criteria_scores or {}).items()}}
+        if crit and body.criteria_scores:
+            if set(body.criteria_scores) - set(crit):
+                raise HTTPException(422, "Unknown rubric criteria in request")
+            scores = dict(g.criteria_scores or {})
+            for cid, val in body.criteria_scores.items():
+                if val < 0 or val > crit[cid].max_marks:
+                    raise HTTPException(422, f"'{crit[cid].title}' must be between 0 and {crit[cid].max_marks}")
+                scores[cid] = {**(scores.get(cid) or {}), "score": float(val)}
+            g.criteria_scores = scores
+            g.awarded = sum((Decimal(str((scores.get(cid) or {}).get("score", 0))) for cid in crit), Decimal(0))
+        elif body.awarded is not None:
+            if body.awarded > a.max_marks:
+                raise HTTPException(422, f"Awarded marks cannot exceed {a.max_marks}")
+            g.awarded = body.awarded
+        g.updated_at, g.graded_by = clock.now(), user.id
+        after = {"awarded": float(g.awarded), "criteria": {k: v.get("score") for k, v in (g.criteria_scores or {}).items()}}
+        if after != before:
+            changed = {"before": before, "after": after}
+            p.outcome = changed
+    p.status, p.response, p.resolved_by, p.resolved_at = body.status, body.response.strip(), user.id, clock.now()
+    db.flush()
+    final = assess(db, a, db.get(User, p.student_id)).final if g else None
+    msg = body.response[:140] if not changed else f"Marks changed from {changed['before']['awarded']:g} to {changed['after']['awarded']:g}. {body.response[:100]}"
+    notify(db, [p.student_id], "appeal.resolved", f"Your mark query was answered: {a.title}", msg, link=f"/assignments/{a.id}")
+    audit.record(db, action="appeal.resolved", entity="appeal", entity_id=p.id, actor_id=user.id,
+                 data={"assignment_id": a.id, "status": body.status, "marks_changed": changed, "final": str(final) if final is not None else None})
     db.commit()
-    return {"ok": True}
+    return appeal_detail(appeal_id, user, db)

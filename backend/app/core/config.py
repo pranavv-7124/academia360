@@ -21,7 +21,11 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     default_timezone: str = "Asia/Kolkata"
     max_upload_mb: int = 100
-    ai_provider: str = "gemini"  # gemini | anthropic
+    ai_provider: str = "gemini"  # gemini | anthropic | local (only the trained local model)
+    # The marking model trained in ml/ (VS Code task "Train marking model"). Used on its own when no AI key is set,
+    # and as a second check next to Gemini or Claude when one is.
+    local_model_dir: Path = BASE_DIR.parent / "ml" / "models" / "latest"
+    local_model_enabled: bool = True
     gemini_api_key: str | None = None
     gemini_model: str = "gemini-2.5-flash"
     anthropic_api_key: str | None = None

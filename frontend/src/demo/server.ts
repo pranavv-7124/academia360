@@ -36,7 +36,7 @@ function fresh(): State {
   const dt = /^(created_at|updated_at|deadline|opens_at|hard_cutoff|received_at|requested_deadline|granted_deadline|decided_at|released_at|resolved_at|at|verified_at|cgpa_updated_at|expires_at|used_at|ended_at|read_at)$/;
   for (const rows of Object.values(data.tables)) for (const r of rows) for (const k of Object.keys(r))
     if (dt.test(k) && typeof r[k] === "string") r[k] = new Date(new Date(r[k]).getTime() + shift).toISOString();
-  const st: State = { v: 5, tables: data.tables, files: data.files, secret: uid() + uid() };
+  const st: State = { v: 6, tables: data.tables, files: data.files, secret: uid() + uid() };
   S = st;
   for (const s of T("submissions")) s.signature = sign(s);
   // rebuild the hash chain over the shifted timestamps
@@ -48,7 +48,7 @@ function fresh(): State {
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) { const st = JSON.parse(raw); if (st.v === 5) { S = st; return; } }
+    if (raw) { const st = JSON.parse(raw); if (st.v === 6) { S = st; return; } }
   } catch { /* storage unavailable or corrupt */ }
   S = fresh();
   persist();
@@ -174,13 +174,14 @@ const userOut = (u: Row) => ({ id: u.id, name: u.name, email: u.email, role: u.r
 const classOut = (c: Row, role: string | null, extra: Row = {}) => ({ id: c.id, name: c.name, subject_code: c.subject_code, section: c.section,
   term: c.term, description: c.description, join_code: role === "teacher" || role === "ta" ? c.join_code : null, color: c.color, archived: c.archived, role, ...extra });
 const criteriaOf = (aid: string) => T("rubric_criteria").filter((c) => c.assignment_id === aid).sort((x, y) => x.position - y.position);
-const assignmentOut = (a: Row, extra: Row = {}) => ({
+const assignmentOut = (a: Row, extra: Row = {}, staff = false) => ({
   id: a.id, class_id: a.class_id, title: a.title, description: a.description, kind: a.kind, max_marks: a.max_marks, opens_at: a.opens_at,
   deadline: a.deadline, timezone: a.timezone, status: a.status, topic: a.topic ?? null, created_at: a.created_at,
   policy: { grace_minutes: a.grace_minutes, penalty_rate: a.penalty_rate, penalty_mode: a.penalty_mode, penalty_unit: a.penalty_unit,
     day_counting: a.day_counting, rounding: a.rounding, max_penalty: a.max_penalty ?? null, min_marks: a.min_marks, hard_cutoff: a.hard_cutoff },
   allowed_types: a.allowed_types, max_file_mb: a.max_file_mb, max_versions: a.max_versions, graded_version: a.graded_version,
-  criteria: criteriaOf(a.id).map((c) => ({ id: c.id, title: c.title, description: c.description, max_marks: c.max_marks })), ...extra,
+  marking_style: a.marking_style || "moderate",
+  criteria: criteriaOf(a.id).map((c) => ({ id: c.id, title: c.title, description: c.description, max_marks: c.max_marks, ...(staff ? { model_answer: c.model_answer || "" } : {}) })), ...extra,
 });
 const submissionOut = (s: Row, ev?: Evaluation | null) => ({ id: s.id, version: s.version, filename: s.filename, size_bytes: s.size_bytes,
   content_type: s.content_type, sha256: s.sha256, received_at: s.received_at, receipt_id: s.receipt_id, status_at_receipt: s.status_at_receipt,
@@ -393,15 +394,22 @@ function sampler(): Promise<any> {
 }
 function aiCriteria(a: Row) {
   const crit = criteriaOf(a.id);
-  return crit.length ? crit.map((c) => ({ id: c.id, title: c.title, description: c.description || "", max_marks: c.max_marks }))
+  return crit.length ? crit.map((c) => ({ id: c.id, title: c.title, description: c.description || "", max_marks: c.max_marks, model_answer: c.model_answer || "" }))
     : [{ id: "overall", title: "Overall quality", description: "Correctness, completeness, reasoning and presentation as asked in the instructions.", max_marks: a.max_marks }];
 }
-function aiPrompt(a: Row, crit: Row[], text: string, hasImages: boolean) {
-  const rubric = crit.map((c) => `- id=${c.id} | "${c.title}" (max ${c.max_marks}): ${c.description || "no extra guidance"}`).join("\n");
+const STYLES: Row = {
+  lenient: "Mark generously but honestly, like a supportive examiner. Give credit for every correct idea, even when it is informal, brief or only partly developed. When an answer can be read two ways, take the reading that favours the student. Never deduct for spelling, grammar, handwriting or presentation unless the rubric asks for it.",
+  moderate: "Mark like a fair, moderate examiner: neither harsh nor inflated. Give partial credit for correct ideas even when they are expressed informally or incompletely, and accept correct answers that differ from the model answer. When an answer can be read two ways, take the reading that favours the student. Deduct only for content that is missing or wrong, not for spelling, grammar or handwriting. Do not reward length or confident tone.",
+  strict: "Mark like a strict but fair examiner. Award marks only for points that are clearly and correctly made. Do not reward length or confident tone. Do not deduct for spelling or handwriting.",
+};
+function aiPrompt(a: Row, crit: Row[], text: string, hasImages: boolean, query?: Row) {
+  const rubric = crit.map((c) => `- id=${c.id} | "${c.title}" (max ${c.max_marks}): ${c.description || "no extra guidance"}` + (c.model_answer ? `\n  Model answer from the teacher: ${c.model_answer}` : "")).join("\n");
+  const recheck = query ? `\nThis is a RE-CHECK. The student asked for a re-check of: ${query.criteria_titles?.length ? query.criteria_titles.join(", ") : "the whole mark"}. Their reason, in their words: "${String(query.message).slice(0, 1500)}"\nRead the relevant parts again carefully. Change a score only where the work supports it, and say in the reasoning whether the student's point holds.\n` : "";
   const source = hasImages ? "The attached images are the student's pages (possibly scanned or handwritten). Read every page carefully. Any extracted text follows and may be empty." : "The student's answer follows.";
   return `You are an experienced university examiner helping a teacher mark one student's submission.
-Mark ONLY against the rubric. Be fair, strict and consistent; do not reward length or confident tone.
-
+Mark ONLY against the rubric, and be consistent. ${STYLES[a.marking_style] || STYLES.moderate}
+If part of a page is unreadable, say so and do not deduct for what you couldn't read; the teacher will check it.
+${recheck}
 Assignment: ${a.title}
 Instructions given to students: ${a.description || "(none)"}
 
@@ -421,11 +429,12 @@ ${text.slice(0, 60000)}
 """`;
 }
 const squash = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
-function aiNormalise(data: Row, crit: Row[], text: string, fromImages: boolean): Row {
+function aiNormalise(data: Row, crit: Row[], text: string, fromImages: boolean, style = "moderate"): Row {
   const hay = squash(text || "");
   const out = (Array.isArray(data?.criteria) ? data.criteria : []).map((it: Row) => {
     const c = crit.find((x) => x.id === String(it.id)); if (!c) return null;
-    const score = Math.min(Math.max(Math.round(num(it.score) * 2) / 2, 0), c.max_marks);
+    const halves = num(it.score) * 2;
+    const score = Math.min(Math.max((style === "strict" ? Math.round(halves) : Math.ceil(halves - 1e-9)) / 2, 0), c.max_marks);
     const quotes = (Array.isArray(it.evidence) ? it.evidence : []).filter((e: any) => typeof e === "string" && e.trim()).slice(0, 3);
     const found = quotes.filter((e: string) => hay && hay.includes(squash(e)));
     return { id: c.id, title: c.title, max: c.max_marks, score, evidence: quotes, verified: found.length > 0 || (fromImages && quotes.length > 0),
@@ -435,7 +444,7 @@ function aiNormalise(data: Row, crit: Row[], text: string, fromImages: boolean):
   if (crit.some((c) => !out.find((o) => o.id === c.id))) err(502, "Claude's answer skipped some rubric criteria. Try again.");
   return { model: "Claude (your account)", criteria: out, strengths: (data.strengths || []).slice(0, 4), improvements: (data.improvements || []).slice(0, 4),
     feedback: String(data.feedback || "").slice(0, 3000), legibility: data.legibility ?? null, confidence: data.confidence ?? null,
-    total: q2(out.reduce((s, c) => s + c.score, 0)) };
+    total: q2(out.reduce((s, c) => s + c.score, 0)), style, needs_check: ["hard to read", "unreadable"].includes(data.legibility) || undefined };
 }
 
 /* ---------------- request plumbing ---------------- */
@@ -1224,19 +1233,21 @@ function checkAssignment(b: Row) {
   if (b.opens_at && D(b.opens_at) >= D(b.deadline)) err(422, "The opening time must be before the deadline");
 }
 function applyAssignment(a: Row, b: Row) {
-  const f = ["title", "description", "kind", "topic", "max_marks", "opens_at", "deadline", "timezone", "grace_minutes", "penalty_rate", "penalty_mode", "penalty_unit", "day_counting", "rounding", "max_penalty", "min_marks", "hard_cutoff", "allowed_types", "max_file_mb", "max_versions", "graded_version", "status"];
-  const defaults: Row = { description: "", kind: "document", topic: null, timezone: "Asia/Kolkata", grace_minutes: 0, penalty_rate: 0, penalty_mode: "absolute", penalty_unit: "day", day_counting: "calendar", rounding: "ceil", max_penalty: null, min_marks: 0, opens_at: null, hard_cutoff: null, allowed_types: DEFAULT_TYPES, max_file_mb: 25, max_versions: 10, graded_version: "latest", status: "published" };
+  const f = ["title", "description", "kind", "topic", "max_marks", "opens_at", "deadline", "timezone", "grace_minutes", "penalty_rate", "penalty_mode", "penalty_unit", "day_counting", "rounding", "max_penalty", "min_marks", "hard_cutoff", "allowed_types", "max_file_mb", "max_versions", "graded_version", "status", "marking_style"];
+  const defaults: Row = { description: "", kind: "document", topic: null, timezone: "Asia/Kolkata", grace_minutes: 0, penalty_rate: 0, penalty_mode: "absolute", penalty_unit: "day", day_counting: "calendar", rounding: "ceil", max_penalty: null, min_marks: 0, opens_at: null, hard_cutoff: null, allowed_types: DEFAULT_TYPES, max_file_mb: 25, max_versions: 10, graded_version: "latest", status: "published", marking_style: "moderate" };
   for (const k of f) a[k] = b[k] !== undefined ? b[k] : a[k] ?? defaults[k];
   for (const k of ["deadline", "opens_at", "hard_cutoff"]) if (a[k]) a[k] = iso(D(a[k]));
   a.topic = String(a.topic || "").trim().slice(0, 80) || null;
   if (!a.allowed_types?.length) a.allowed_types = DEFAULT_TYPES;
+  if (!["lenient", "moderate", "strict"].includes(a.marking_style)) a.marking_style = "moderate";
 }
 function syncCriteria(aid: string, crit: Row[]) {
   const keep: Row[] = [];
   crit.forEach((x, i) => {
     let row = x.id ? T("rubric_criteria").find((r) => r.id === x.id && r.assignment_id === aid) : undefined;
     if (!row) { row = { id: uid(), assignment_id: aid }; T("rubric_criteria").push(row); }
-    Object.assign(row, { title: x.title, description: x.description || "", max_marks: num(x.max_marks), position: i }); keep.push(row);
+    Object.assign(row, { title: x.title, description: x.description || "", max_marks: num(x.max_marks), position: i,
+      model_answer: String(x.model_answer || "").trim().slice(0, 10000) || null }); keep.push(row);
   });
   S.tables.rubric_criteria = T("rubric_criteria").filter((r) => r.assignment_id !== aid || keep.includes(r));
 }
@@ -1249,7 +1260,7 @@ on("GET", "/api/classes/:id/assignments", ([id], c) => {
     if (role === "student") return assignmentOut(a, { me: assessmentOut(assess(a, u, p), false) });
     const r = st.map((s) => assess(a, s, p));
     return assignmentOut(a, { stats: { students: r.length, submitted: r.filter((x) => x.submission).length, late: r.filter((x) => x.evaluation?.status === "late").length,
-      missing: r.filter((x) => x.state === "missing").length, graded: r.filter((x) => x.grade).length, released: r.filter((x) => x.grade?.status === "released").length } });
+      missing: r.filter((x) => x.state === "missing").length, graded: r.filter((x) => x.grade).length, released: r.filter((x) => x.grade?.status === "released").length } }, true);
   });
 });
 on("POST", "/api/classes/:id/assignments", ([id], c) => {
@@ -1258,11 +1269,11 @@ on("POST", "/api/classes/:id/assignments", ([id], c) => {
   const cl = get("classes", id)!;
   audit("assignment.created", "assignment", a.id, u.id, { ...Object.fromEntries(POLICY_FIELDS.map((k) => [k, a[k]])), title: a.title }, cl.workspace_id);
   if (a.status === "published") notify(studentIds(id), "assignment.new", `New assignment: ${a.title}`, `${cl.name} · due ${a.deadline}`, `/assignments/${a.id}`);
-  return assignmentOut(a);
+  return assignmentOut(a, {}, true);
 });
 on("GET", "/api/assignments/:id", ([id], c) => {
   const u = c.u(); const [a, role] = assignmentFor(id, u);
-  return assignmentOut(a, { class_name: get("classes", a.class_id)!.name, role, ...(role === "student" ? { me: assessmentOut(assess(a, u), false) } : {}) });
+  return assignmentOut(a, { class_name: get("classes", a.class_id)!.name, role, ...(role === "student" ? { me: assessmentOut(assess(a, u), false) } : {}) }, role !== "student");
 });
 on("PUT", "/api/assignments/:id", ([id], c) => {
   const u = c.u(); const [a] = assignmentFor(id, u); requireStaff(a.class_id, u); checkAssignment(c.json);
@@ -1275,7 +1286,7 @@ on("PUT", "/api/assignments/:id", ([id], c) => {
   audit("assignment.updated", "assignment", a.id, u.id, { policy_changes: changed, reason: c.json.change_reason ?? null });
   if (wasDraft && a.status === "published") notify(studentIds(a.class_id), "assignment.new", `New assignment: ${a.title}`, "", `/assignments/${a.id}`);
   else if (Object.keys(changed).length && a.status === "published") notify(studentIds(a.class_id), "assignment.policy_changed", `Deadline or policy updated: ${a.title}`, `Reason: ${c.json.change_reason}. Penalties are recalculated automatically.`, `/assignments/${a.id}`);
-  return assignmentOut(a);
+  return assignmentOut(a, {}, true);
 });
 on("DELETE", "/api/assignments/:id", ([id], c) => {
   const u = c.u(); const [a] = assignmentFor(id, u); if (requireStaff(a.class_id, u) !== "teacher") err(403, "Only the class teacher can delete assignments");
@@ -1288,7 +1299,7 @@ on("POST", "/api/assignments/:id/duplicate", ([id], c) => {
   const shift = num(c.json.shift_days, 7) * 86400000; const sh = (s: string | null) => (s ? iso(new Date(+D(s) + shift)) : null);
   const b: Row = { ...a, id: uid(), created_by: u.id, created_at: iso(now()), title: c.json.title || `${a.title} (copy)`, deadline: sh(a.deadline), opens_at: sh(a.opens_at), hard_cutoff: sh(a.hard_cutoff), status: "draft" };
   T("assignments").push(b); criteriaOf(a.id).forEach((x) => T("rubric_criteria").push({ ...x, id: uid(), assignment_id: b.id }));
-  audit("assignment.duplicated", "assignment", b.id, u.id, { from: a.id }); return assignmentOut(b);
+  audit("assignment.duplicated", "assignment", b.id, u.id, { from: a.id }); return assignmentOut(b, {}, true);
 });
 on("POST", "/api/policy/preview", (_, c) => {
   const u = c.u(); const b = c.json;
@@ -1306,7 +1317,7 @@ on("GET", "/api/assignments/:id/roster", ([id], c) => {
   const u = c.u(); const [a] = assignmentFor(id, u); requireStaff(a.class_id, u); const p = policyFor(a);
   const rows = studentsOf(a.class_id).map((s) => assessmentOut(assess(a, s, p)));
   const counts: Row = {}; for (const r of rows) counts[r.state] = (counts[r.state] || 0) + 1;
-  return { assignment: assignmentOut(a, { class_name: get("classes", a.class_id)!.name }), rows, counts, server_time: iso(now()) };
+  return { assignment: assignmentOut(a, { class_name: get("classes", a.class_id)!.name }, true), rows, counts, server_time: iso(now()) };
 });
 on("POST", "/api/assignments/:id/remind", ([id], c) => {
   const u = c.u(); const [a] = assignmentFor(id, u); requireStaff(a.class_id, u); const p = policyFor(a);
@@ -1423,7 +1434,7 @@ function studentIn(classId: string, sid: string) { if (classRole(classId, sid) !
 on("GET", "/api/assignments/:id/grade/:sid", async ([id, sid], c) => {
   const u = c.u(); const a = staffAssignment(id, u); const st = studentIn(a.class_id, sid); const p = policyFor(a); const r = assess(a, st, p);
   const order = studentsOf(a.class_id).map((s) => s.id); const i = order.indexOf(st.id);
-  return { assignment: assignmentOut(a), student: userOut(st), assessment: assessmentOut(r),
+  return { assignment: assignmentOut(a, {}, true), student: userOut(st), assessment: assessmentOut(r),
     versions: subsFor(id, sid).reverse().map((s) => submissionOut(s, evalSub(a, D(s.received_at), sid, p))),
     text: r.submission?.extracted_text?.slice(0, 200000) ?? "", ai_suggestion: r.submission?.ai_suggestion ?? null, ai_configured: !!(await sampler()),
     prev_student: i > 0 ? order[i - 1] : null, next_student: i + 1 < order.length ? order[i + 1] : null, position: i + 1, total: order.length,
@@ -1461,26 +1472,24 @@ on("POST", "/api/assignments/:id/release", ([id], c) => {
   notify(gs.map((g) => g.student_id), "grade.released", `Marks released: ${a.title}`, "", `/assignments/${id}`);
   audit("grades.released", "assignment", id, u.id, { count: gs.length }); return { released: gs.length };
 });
-on("GET", "/api/ai/status", async () => ({ configured: !!(await sampler()) }));
-on("POST", "/api/assignments/:id/grade/:sid/ai-suggest", async ([id, sid], c) => {
-  const u = c.u(); const a = staffAssignment(id, u); const st = studentIn(a.class_id, sid);
-  const r = assess(a, st); const s = r.submission; if (!s) err(422, "There is no submission to analyse");
+on("GET", "/api/ai/status", async () => ({ configured: !!(await sampler()), cloud: "claude", local: null }));
+async function runAi(a: Row, s: Row, query?: Row): Promise<Row> {
   const sample = await sampler();
   if (!sample) err(503, "AI marking works when this demo is opened inside Claude: it uses your own Claude account.");
   const crit = aiCriteria(a);
-  const text: string = s!.extracted_text || "";
+  const text: string = s.extracted_text || "";
   const scanned = (text.match(/\w+/g) || []).length < 40;
   let images: Blob[] = [];
-  const bytes = b64.dec(S.files[s!.id] || "");
-  if (scanned && (s!.content_type === "application/pdf" || s!.content_type.startsWith("image/"))) {
+  const bytes = b64.dec(S.files[s.id] || "");
+  if (scanned && (s.content_type === "application/pdf" || s.content_type.startsWith("image/"))) {
     const lim = await sample.limits().catch(() => null);
     if (!lim?.images) err(503, "This file looks scanned or handwritten, and reading images isn't available in this view.");
     const max = Math.min(lim.images.maxCount, 5);
-    images = s!.content_type === "application/pdf" ? await (await import("./extract")).pdfPageImages(bytes, max) : [new Blob([bytes], { type: s!.content_type })];
+    images = s.content_type === "application/pdf" ? await (await import("./extract")).pdfPageImages(bytes, max) : [new Blob([bytes], { type: s.content_type })];
   } else if (!text.trim()) err(422, "There is nothing readable to mark in this file type.");
   let data: Row;
   try {
-    data = await sample.json(aiPrompt(a, crit, text, images.length > 0), { images: images.length ? images : undefined, cache: false });
+    data = await sample.json(aiPrompt(a, crit, text, images.length > 0, query), { images: images.length ? images : undefined, cache: false });
   } catch (e: any) {
     const code = e?.code;
     if (code === "not_granted" || code === "sampling_disabled") err(403, "Claude access wasn't allowed for this demo, so AI marking is off. Reload the page to be asked again.");
@@ -1489,34 +1498,101 @@ on("POST", "/api/assignments/:id/grade/:sid/ai-suggest", async ([id, sid], c) =>
     if (code === "cancelled") err(499, "Stopped.");
     err(502, "Claude didn't return usable marks this time. Try again.");
   }
-  const sug = aiNormalise(data!, crit, text, images.length > 0);
-  sug.generated_at = iso(now()); sug.submission_id = s!.id; sug.pages_read = images.length || null;
+  const sug = aiNormalise(data!, crit, text, images.length > 0, a.marking_style || "moderate");
+  sug.generated_at = iso(now()); sug.submission_id = s.id; sug.pages_read = images.length || null;
+  return sug;
+}
+on("POST", "/api/assignments/:id/grade/:sid/ai-suggest", async ([id, sid], c) => {
+  const u = c.u(); const a = staffAssignment(id, u); const st = studentIn(a.class_id, sid);
+  const r = assess(a, st); const s = r.submission; if (!s) err(422, "There is no submission to analyse");
+  const sug = await runAi(a, s!);
   s!.ai_suggestion = sug;
-  audit("ai.suggestion_generated", "assignment", id, u.id, { student_id: sid, model: sug.model, total: sug.total });
+  audit("ai.suggestion_generated", "assignment", id, u.id, { student_id: sid, model: sug.model, total: sug.total, style: a.marking_style });
   return sug;
 });
 on("POST", "/api/assignments/:id/appeals", ([id], c) => {
   const u = c.u(); const a = get("assignments", id); if (!a || requireMember(a.class_id, u) !== "student") err(404, "Assignment not found");
-  reqd(String(c.json.message || "").length >= 10, "message: String should have at least 10 characters");
-  if (gradeFor(id, u.id)?.status !== "released") err(422, "You can request re-evaluation after marks are released");
-  if (T("appeals").some((x) => x.assignment_id === id && x.student_id === u.id && x.status === "open")) err(409, "You already have an open request for this assignment");
-  const p = { id: uid(), assignment_id: id, student_id: u.id, message: c.json.message, status: "open", response: null, resolved_by: null, resolved_at: null, created_at: iso(now()) };
-  T("appeals").push(p); notify(staffIds(a!.class_id), "appeal.new", `Re-evaluation request: ${a!.title}`, `${u.name}: ${String(c.json.message).slice(0, 120)}`, `/assignments/${id}/grade/${u.id}`);
-  audit("appeal.created", "appeal", p.id, u.id, { assignment_id: id }); return { id: p.id, status: p.status };
+  reqd(String(c.json.message || "").trim().length >= 10, "message: String should have at least 10 characters");
+  if (gradeFor(id, u.id)?.status !== "released") err(422, "You can raise a query after marks are released");
+  if (T("appeals").some((x) => x.assignment_id === id && x.student_id === u.id && x.status === "open")) err(409, "You already have an open query for this assignment");
+  const valid = criteriaOf(id).map((x) => x.id); const picked: string[] = [...new Set((c.json.criteria || []) as string[])];
+  if (picked.some((x) => !valid.includes(x))) err(422, "Unknown rubric criteria in the query");
+  const p = { id: uid(), assignment_id: id, student_id: u.id, message: String(c.json.message).trim(), criteria: picked, status: "open", response: null, resolved_by: null, resolved_at: null,
+    ai_recheck: null, outcome: null, created_at: iso(now()) };
+  T("appeals").push(p);
+  const names = criteriaOf(id).filter((x) => picked.includes(x.id)).map((x) => x.title);
+  notify(staffIds(a!.class_id), "appeal.new", `Mark query: ${a!.title}`, `${u.name}${names.length ? " on " + names.join(", ") : ""}: ${p.message.slice(0, 110)}`, `/requests?tab=queries&id=${p.id}`);
+  audit("appeal.created", "appeal", p.id, u.id, { assignment_id: id, criteria: picked }); return { id: p.id, status: p.status };
 });
+function appealSummary(p: Row) {
+  const a = get("assignments", p.assignment_id)!; const g = gradeFor(a.id, p.student_id); const titles = Object.fromEntries(criteriaOf(a.id).map((x) => [x.id, x.title]));
+  return { id: p.id, assignment_id: a.id, assignment: a.title, class_id: a.class_id, class_name: get("classes", a.class_id)?.name, student: userOut(get("users", p.student_id)!),
+    message: p.message, criteria: (p.criteria || []).map((x: string) => ({ id: x, title: titles[x] || "Removed criterion" })), status: p.status, response: p.response,
+    created_at: p.created_at, resolved_at: p.resolved_at, awarded: g ? num(g.awarded) : null, max_marks: num(a.max_marks), outcome: p.outcome ?? null, rechecked: !!p.ai_recheck };
+}
 on("GET", "/api/appeals", (_, c) => {
   const u = c.u(); const staff = T("class_members").filter((m) => m.user_id === u.id && m.role !== "student").map((m) => m.class_id);
   const st = c.query.get("status");
-  return T("appeals").map((p) => [p, get("assignments", p.assignment_id)!] as const).filter(([p, a]) => (staff.includes(a.class_id) || p.student_id === u.id) && (!st || p.status === st))
-    .sort(([x], [y]) => y.created_at.localeCompare(x.created_at))
-    .map(([p, a]) => ({ id: p.id, assignment_id: a.id, assignment: a.title, student: userOut(get("users", p.student_id)!), message: p.message, status: p.status, response: p.response, created_at: p.created_at, resolved_at: p.resolved_at }));
+  return T("appeals").filter((p) => { const a = get("assignments", p.assignment_id); return a && (staff.includes(a.class_id) || p.student_id === u.id) && (!st || p.status === st); })
+    .sort((x, y) => y.created_at.localeCompare(x.created_at)).map(appealSummary).sort((x, y) => Number(x.status !== "open") - Number(y.status !== "open"));
+});
+function staffAppeal(id: string, u: Row): [Row, Row] {
+  const p = get("appeals", id); if (!p) err(404, "Query not found"); const a = get("assignments", p!.assignment_id)!;
+  if (!["teacher", "ta"].includes(classRole(a.class_id, u.id) || "")) err(404, "Query not found");
+  return [p!, a];
+}
+function appealDetail(p: Row, a: Row) {
+  const st = get("users", p.student_id)!; const r = assess(a, st); const g = r.grade; const scores = g?.criteria_scores || {};
+  const ai = r.submission?.ai_suggestion || {}; const aiBy = Object.fromEntries((ai.criteria || []).map((x: Row) => [x.id, x]));
+  const reBy = Object.fromEntries(((p.ai_recheck || {}).criteria || []).map((x: Row) => [x.id, x]));
+  const pick = (o: Row | undefined) => o ? { score: o.score, reasoning: o.reasoning, evidence: o.evidence, missing: o.missing, needs_check: o.needs_check } : null;
+  return { ...appealSummary(p), marking_style: a.marking_style || "moderate", assessment: assessmentOut(r), feedback: g?.feedback || "",
+    rubric: aiCriteria(a).map((x) => ({ id: x.id, title: x.title, description: x.description, max: x.max_marks, questioned: !(p.criteria || []).length || p.criteria.includes(x.id),
+      current: scores[x.id]?.score ?? (g && x.id === "overall" ? num(g.awarded) : null), comment: scores[x.id]?.comment ?? null, ai: pick(aiBy[x.id]), recheck: pick(reBy[x.id]) })),
+    ai_model: ai.model ?? null, recheck_model: p.ai_recheck?.model ?? null,
+    submission: r.submission ? { id: r.submission.id, filename: r.submission.filename, content_type: r.submission.content_type, page_count: r.submission.page_count ?? null,
+      word_count: r.submission.word_count ?? null, text: String(r.submission.extracted_text || "").slice(0, 20000) } : null,
+    earlier: T("appeals").filter((h) => h.assignment_id === a.id && h.student_id === p.student_id && h.id !== p.id).map((h) => ({ id: h.id, message: h.message, status: h.status, response: h.response, created_at: h.created_at })),
+    ai_configured: true };
+}
+on("GET", "/api/appeals/:id", ([id], c) => { const [p, a] = staffAppeal(id, c.u()); return appealDetail(p, a); });
+on("POST", "/api/appeals/:id/recheck", async ([id], c) => {
+  const u = c.u(); const [p, a] = staffAppeal(id, u); const r = assess(a, get("users", p.student_id)!);
+  if (!r.submission) err(422, "There is no submission to re-check");
+  const titles = criteriaOf(a.id).filter((x) => (p.criteria || []).includes(x.id)).map((x) => x.title);
+  p.ai_recheck = await runAi(a, r.submission!, { message: p.message, criteria_titles: titles });
+  audit("appeal.rechecked", "appeal", id, u.id, { model: p.ai_recheck.model, total: p.ai_recheck.total });
+  return appealDetail(p, a);
 });
 on("POST", "/api/appeals/:id/resolve", ([id], c) => {
-  const u = c.u(); const p = get("appeals", id); if (!p) err(404, "Request not found"); const a = get("assignments", p!.assignment_id)!;
-  if (!["teacher", "ta"].includes(classRole(a.class_id, u.id) || "")) err(404, "Request not found");
-  Object.assign(p!, { status: c.json.status, response: c.json.response, resolved_by: u.id, resolved_at: iso(now()) });
-  notify([p!.student_id], "appeal.resolved", `Re-evaluation ${c.json.status}: ${a.title}`, String(c.json.response).slice(0, 140), `/assignments/${a.id}`);
-  audit("appeal.resolved", "appeal", id, u.id, { assignment_id: a.id, status: c.json.status }); return { ok: true };
+  const u = c.u(); const [p, a] = staffAppeal(id, u);
+  if (p.status !== "open") err(409, "This query has already been answered");
+  const b = c.json; reqd(["resolved", "rejected"].includes(b.status), "status must be resolved or rejected"); reqd(String(b.response || "").trim().length >= 2, "response: write a reply");
+  const g = gradeFor(a.id, p.student_id); let changed: Row | null = null;
+  if (g && (b.criteria_scores || b.awarded != null)) {
+    const crit = criteriaOf(a.id); const snap = () => ({ awarded: num(g.awarded), criteria: Object.fromEntries(Object.entries(g.criteria_scores || {}).map(([k, v]: any) => [k, v?.score])) });
+    const before = snap();
+    if (crit.length && b.criteria_scores) {
+      const scores = { ...(g.criteria_scores || {}) };
+      for (const [cid, val] of Object.entries(b.criteria_scores)) {
+        const cr = crit.find((x) => x.id === cid); if (!cr) err(422, "Unknown rubric criteria in request");
+        if (num(val) < 0 || num(val) > cr!.max_marks) err(422, `'${cr!.title}' must be between 0 and ${cr!.max_marks}`);
+        scores[cid] = { ...(scores[cid] || {}), score: num(val) };
+      }
+      g.criteria_scores = scores; g.awarded = q2(crit.reduce((s, x) => s + num(scores[x.id]?.score), 0));
+    } else if (b.awarded != null) {
+      if (num(b.awarded) > a.max_marks) err(422, `Awarded marks cannot exceed ${a.max_marks}`);
+      g.awarded = num(b.awarded);
+    }
+    g.updated_at = iso(now()); g.graded_by = u.id;
+    const after = snap();
+    if (JSON.stringify(after) !== JSON.stringify(before)) { changed = { before, after }; p.outcome = changed; }
+  }
+  Object.assign(p, { status: b.status, response: String(b.response).trim(), resolved_by: u.id, resolved_at: iso(now()) });
+  const msg = changed ? `Marks changed from ${changed.before.awarded} to ${changed.after.awarded}. ${String(b.response).slice(0, 100)}` : String(b.response).slice(0, 140);
+  notify([p.student_id], "appeal.resolved", `Your mark query was answered: ${a.title}`, msg, `/assignments/${a.id}`);
+  audit("appeal.resolved", "appeal", id, u.id, { assignment_id: a.id, status: b.status, marks_changed: changed });
+  return appealDetail(p, a);
 });
 
 /* --- extensions --- */

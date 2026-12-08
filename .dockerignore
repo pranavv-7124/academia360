@@ -8,3 +8,8 @@ backend/models/*.onnx
 **/__pycache__
 .git
 .env
+ml/models
+ml/data/*.parquet
+ml/reports
+.hf_cache
+.venv

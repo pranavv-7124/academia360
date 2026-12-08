@@ -19,7 +19,7 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://academia360:${POSTGRES_PASSWORD:-change-me}@db/academia360
     ports: ["8000:8000"]
-    volumes: [storage:/data/storage]
+    volumes: [storage:/data/storage, ./ml/models:/app/ml/models:ro]
     depends_on:
       db: {condition: service_healthy}
 volumes:

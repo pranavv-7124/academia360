@@ -191,6 +191,7 @@ class Assignment(TimestampMixin, Base):
     graded_version: Mapped[str] = mapped_column(String(20), default="latest")  # latest | latest_on_time
     status: Mapped[str] = mapped_column(String(20), default="published")  # draft | published | closed
     topic: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)  # groups classwork, e.g. "Unit 2"
+    marking_style: Mapped[str] = mapped_column(String(10), default="moderate", server_default="moderate")  # lenient | moderate | strict
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
     classroom: Mapped[ClassRoom] = relationship(back_populates="assignments")
     criteria: Mapped[list["RubricCriterion"]] = relationship(back_populates="assignment", cascade="all, delete-orphan",
@@ -205,6 +206,7 @@ class RubricCriterion(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     max_marks: Mapped[Decimal] = mapped_column(Numeric(8, 2))
     position: Mapped[int] = mapped_column(Integer, default=0)
+    model_answer: Mapped[str | None] = mapped_column(Text, nullable=True)  # teachers only; helps AI marking
     assignment: Mapped[Assignment] = relationship(back_populates="criteria")
 
 
@@ -275,7 +277,10 @@ class Appeal(TimestampMixin, Base):
     assignment_id: Mapped[str] = mapped_column(ForeignKey("assignments.id", ondelete="CASCADE"), index=True)
     student_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     message: Mapped[str] = mapped_column(Text)
+    criteria: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")  # rubric criterion ids the student questions; empty = whole mark
     status: Mapped[str] = mapped_column(String(20), default="open")  # open | resolved | rejected
+    ai_recheck: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    outcome: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # {"before": .., "after": ..} when marks changed
     response: Mapped[str | None] = mapped_column(Text, nullable=True)
     resolved_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)

@@ -77,6 +77,27 @@ Marks are always saved as **drafts**. A teacher reviews them and releases them, 
 
 <img src="docs/screenshots/ai-marking.png" alt="GradeSense rubric scores with evidence quotes beside the student's submission" width="900" />
 
+### 🧠 A marking model you train yourself, moderate by design
+Besides cloud AI (Gemini or Anthropic models), Academia 360 has its own marking model, trained on your machine from public datasets of about 24,000 answers graded by human examiners. It reads every kind of submission: typed PDFs, Word files, scanned pages and phone photos (cleaned up, straightened and read with OCR) and handwriting (read line by line with a handwriting transformer).
+
+It is built not to be harsh:
+- Suggestions are **calibrated** against human examiners' marks on questions the model never saw.
+- When the model is unsure, or a page was hard to read, the suggestion **leans towards the student** and the teacher is asked to check.
+- Teachers choose **Lenient, Moderate or Strict** per assignment. Each style has a ceiling on how often a student may be marked well below what a human examiner would give.
+- With an AI key as well, both mark the work. Where they disagree, the teacher is told, and moderate marking suggests the higher mark.
+- Teachers can add a **model answer** to each criterion, visible only to staff, so suggestions follow their own marking.
+
+Every suggestion is a draft. The teacher makes the final call. [How the model works and how to train it →](docs/MARKING_MODEL.md)
+
+<img src="docs/screenshots/marking-style.png" alt="Assignment form with model answers per criterion and the Lenient, Moderate and Strict marking styles" width="900" />
+
+### 🙋 Mark queries, answered in one place
+A student who disagrees with a mark picks the criteria in question and explains why. The teacher's inbox puts everything on one screen: the student's point, their current marks, the AI's first marking, an **AI re-check** that reads the work again with the student's argument in mind, and the submission itself. The teacher changes a mark or keeps it, replies, and the student is told. Every change goes to the trust ledger.
+
+<img src="docs/screenshots/mark-queries.png" alt="Teacher's mark query inbox with marks, AI first marking and AI re-check side by side" width="900" />
+
+<img src="docs/screenshots/mark-query-student.png" alt="Student asking about the marks for one rubric criterion" width="900" />
+
 ### 🔗 Trust ledger
 Every sign-up decision, submission, grade, override, extension and policy change is written to a hash-chained audit log. Each entry includes the fingerprint of the one before it, so a quiet edit to any past entry breaks the chain and shows up immediately.
 
@@ -88,7 +109,7 @@ Each class has submission-rate, punctuality and grading-backlog numbers, and a c
 <img src="docs/screenshots/class-insights.png" alt="Class insights with submission timing chart" width="900" />
 
 ### 📚 Built for how students actually study
-- **To-do** lists everything due across every class, split into *Assigned*, *Missing* and *Done*, with extension and re-evaluation requests alongside.
+- **To-do** lists everything due across every class, split into *Assigned*, *Missing* and *Done*, with extension requests and mark queries alongside.
 - **Calendar** shows deadlines, including your personal extensions, and college holidays. Subscribe from Google, Apple or Outlook Calendar and get a reminder the day before.
 - **Focus mode** is a Pomodoro timer (25/5, 50/10 or 15/3) linked to an assignment. Finished blocks are logged, so you can see study time per day, per assignment, and your streak. The timer keeps running while you move around the app.
 - **Classwork by topic**: assignments and study material (notes, slides, links) are grouped into units, like a course outline.
@@ -133,7 +154,7 @@ Quick notices, like a class group but official: *practical today, bring your lap
 | Verification queue with ID card, photos and reasons | Classes with join codes and CSV roster import | Sign up with a college ID card and a live photo |
 | Single-use staff invites; approve teacher requests | Assignment builder with a live penalty preview | Live deadline countdown that also shows the grace period |
 | Student records and CGPA import (CSV) | Rubrics, drafts, release, penalty override with a reason | Versioned uploads that are safe to retry |
-| Suspend accounts; see blocked sign-up attempts | Extension and exemption requests in one inbox | Request an extension or a re-evaluation |
+| Suspend accounts; see blocked sign-up attempts | Extension and exemption requests in one inbox | Request an extension, or query a mark on specific criteria |
 | College email domains, auto-approval and image-retention rules | Similarity check that shows the matching passages | What-if simulator and score trend |
 | College calendar: holidays and weekends | Closure report (xlsx), CSV export, ZIP of all files | Downloadable PDF receipts |
 | Privacy page and per-person data export | Study material posts with files and links, grouped by topic | To-do, calendar feed, focus timer and streaks |
@@ -152,6 +173,7 @@ flowchart LR
   API --> RC["Receipts<br/>SHA-256 + HMAC + PDF"]
   API --> AU["Trust ledger<br/>hash-chained audit log"]
   API --> GS["GradeSense<br/>AI rubric marking"]
+  GS --> LM["Local marking model<br/>OCR + TrOCR, two scorers,<br/>moderate calibration"]
   API --> ID["Identity checks<br/>ID card reading, YuNet + SFace faces"]
   API --> DB[("PostgreSQL<br/>SQLAlchemy + Alembic")]
   API --> FS[("File storage")]
@@ -161,11 +183,12 @@ flowchart LR
 - **Ready to scale up.** PostgreSQL with Alembic migrations, a Docker image that migrates and serves with several workers, and a `docker compose` stack. The whole test suite runs on both SQLite and PostgreSQL.
 - **Times are stored in UTC** and evaluated in each assignment's own timezone, so "days late" means calendar days where the class actually is.
 - **Verification is decided by rules, not by the model.** The vision model only reads the card; matching, thresholds, duplicate detection and the pass, review or fail decision are plain code with tests.
+- **Marking leans fair, on purpose.** The local model's suggestions are calibrated on held-out questions and tuned per marking style to cap how often students are marked below human examiners. Where two scorers or two AIs disagree, the teacher is told.
 - **The frontend can run with no server.** A browser build carries a TypeScript port of the backend logic (with face-api.js in place of OpenCV), so the full product can be demoed from static files.
 
 ## Quality
 
-There are 66 automated tests, run on both SQLite and PostgreSQL. The FairDeadline engine is covered by unit tests plus 600 randomized property checks: results are deterministic, penalties never go negative or exceed the cap, final marks never drop below the floor, and submitting later never costs less. Other tests cover the complete API workflow, permissions, file validation, receipt verification and tamper detection on the audit log. Study tests check that private comments stay private, To-do buckets, the calendar feed (including turning an old address off), focus streaks and the personal data export. Identity tests cover name matching (including initials and surname-first cards), mismatched or expired cards, someone else's card, duplicate faces and PRNs, rate limiting, teacher invites and requests, admin review, CGPA import and suspension.
+There are 87 automated tests: 78 for the app, run on both SQLite and PostgreSQL, and 9 for the marking model. The FairDeadline engine is covered by unit tests plus 600 randomized property checks: results are deterministic, penalties never go negative or exceed the cap, final marks never drop below the floor, and submitting later never costs less. Other tests cover the complete API workflow, permissions, file validation, receipt verification and tamper detection on the audit log. Study tests check that private comments stay private, To-do buckets, the calendar feed (including turning an old address off), focus streaks and the personal data export. Marking tests check that model answers stay hidden from students, that moderate marking rounds up and takes the higher of two disagreeing checks, that a noisy, tilted scan is read correctly, that unreadable pages never cost marks, and the full mark-query flow. Identity tests cover name matching (including initials and surname-first cards), mismatched or expired cards, someone else's card, duplicate faces and PRNs, rate limiting, teacher invites and requests, admin review, CGPA import and suspension.
 
 ## Tech stack
 
@@ -173,6 +196,7 @@ There are 66 automated tests, run on both SQLite and PostgreSQL. The FairDeadlin
 **Deploy:** Docker, docker compose
 **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, TanStack Query, Framer Motion, Recharts, pdf.js
 **AI:** Google Gemini by default, with Anthropic models also supported, set in configuration
+**Marking model:** PyTorch, Hugging Face Transformers (cross-encoder, TrOCR), scikit-learn, Tesseract OCR, OpenCV, PyMuPDF
 
 ## Roadmap
 
@@ -184,7 +208,7 @@ There are 66 automated tests, run on both SQLite and PostgreSQL. The FairDeadlin
 
 ## Getting started
 
-Setup, tests and the project layout are in **[docs/SETUP.md](docs/SETUP.md)**.
+Open the folder in VS Code and run the tasks *Set up everything*, *Train marking model* and *Run the app*. Details are in **[docs/SETUP.md](docs/SETUP.md)** and **[docs/MARKING_MODEL.md](docs/MARKING_MODEL.md)**.
 
 ---
 

@@ -16,3 +16,10 @@ httpx==0.29.0
 tzdata==2026.6
 opencv-python-headless==4.12.0.88
 numpy>=2.0
+# local marking model (ml/): inference only; training needs ml/requirements.txt
+scikit-learn>=1.4
+pandas>=2.2
+joblib>=1.3
+rapidfuzz>=3.6
+pymupdf>=1.24
+pytesseract>=0.3.10

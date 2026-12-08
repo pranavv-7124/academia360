@@ -9,6 +9,7 @@ os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///
 os.environ["STORAGE_DIR"] = str(_tmp / "storage")
 os.environ["SECRET_KEY"] = "test-secret-key-that-is-long-enough-for-hs256"
 os.environ.pop("GEMINI_API_KEY", None)
+os.environ["LOCAL_MODEL_ENABLED"] = "false"  # tests that use the local model turn it on themselves
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest  # noqa: E402

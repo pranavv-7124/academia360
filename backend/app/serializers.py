@@ -31,7 +31,7 @@ def class_out(c: ClassRoom, role: str | None = None, **extra) -> dict:
             "color": c.color, "archived": c.archived, "role": role, **extra}
 
 
-def assignment_out(a: Assignment, **extra) -> dict:
+def assignment_out(a: Assignment, staff: bool = False, **extra) -> dict:
     return {
         "id": a.id, "class_id": a.class_id, "title": a.title, "description": a.description, "kind": a.kind,
         "max_marks": num(a.max_marks), "opens_at": a.opens_at, "deadline": a.deadline, "timezone": a.timezone,
@@ -42,8 +42,9 @@ def assignment_out(a: Assignment, **extra) -> dict:
             "max_penalty": num(a.max_penalty), "min_marks": num(a.min_marks), "hard_cutoff": a.hard_cutoff,
         },
         "allowed_types": a.allowed_types, "max_file_mb": a.max_file_mb, "max_versions": a.max_versions,
-        "graded_version": a.graded_version,
-        "criteria": [{"id": c.id, "title": c.title, "description": c.description, "max_marks": num(c.max_marks)}
+        "graded_version": a.graded_version, "marking_style": a.marking_style or "moderate",
+        "criteria": [{"id": c.id, "title": c.title, "description": c.description, "max_marks": num(c.max_marks),
+                      **({"model_answer": c.model_answer or ""} if staff else {})}
                      for c in a.criteria],
         **extra,
     }

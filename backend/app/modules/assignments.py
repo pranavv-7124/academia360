@@ -29,6 +29,7 @@ class CriterionIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=2000)
     max_marks: Decimal = Field(gt=0, le=10000)
+    model_answer: str | None = Field(default=None, max_length=10000)
 
 
 class AssignmentIn(BaseModel):
@@ -54,6 +55,7 @@ class AssignmentIn(BaseModel):
     graded_version: Literal["latest", "latest_on_time"] = "latest"
     status: Literal["draft", "published"] = "published"
     topic: str | None = Field(default=None, max_length=80)
+    marking_style: Literal["lenient", "moderate", "strict"] = "moderate"
     criteria: list[CriterionIn] = Field(default_factory=list)
 
     @field_validator("deadline", "opens_at", "hard_cutoff")
@@ -130,6 +132,7 @@ def _sync_criteria(db: Session, a: Assignment, criteria: list[CriterionIn]):
             row = RubricCriterion(assignment_id=a.id)
             db.add(row)
         row.title, row.description, row.max_marks, row.position = c.title, c.description, c.max_marks, i
+        row.model_answer = (c.model_answer or "").strip() or None
         keep.append(row)
     for cid, row in existing.items():
         if row not in keep:
@@ -168,7 +171,7 @@ def list_assignments(class_id: str, user: User = Depends(current_user), db: Sess
             out.append(assignment_out(a, me=assessment_out(r, include_grade_detail=False)))
         else:
             states = [assess(db, a, s, pol) for s in students]
-            out.append(assignment_out(a, stats={
+            out.append(assignment_out(a, staff=True, stats={
                 "students": len(states), "submitted": sum(1 for r in states if r.submission),
                 "late": sum(1 for r in states if r.evaluation and r.evaluation.status == "late"),
                 "missing": sum(1 for r in states if r.state == "missing"),
@@ -192,7 +195,7 @@ def create_assignment(class_id: str, body: AssignmentIn, user: User = Depends(cu
         notify(db, _student_ids(db, class_id), "assignment.new", f"New assignment: {a.title}",
                f"{cls.name} · due {a.deadline.isoformat()}", link=f"/assignments/{a.id}")
     db.commit()
-    return assignment_out(a)
+    return assignment_out(a, staff=True)
 
 
 @router.get("/assignments/{assignment_id}")
@@ -202,7 +205,7 @@ def get_assignment(assignment_id: str, user: User = Depends(current_user), db: S
     extra = {"class_name": cls.name, "role": role}
     if role == "student":
         extra["me"] = assessment_out(assess(db, a, user), include_grade_detail=False)
-    return assignment_out(a, **extra)
+    return assignment_out(a, staff=role != "student", **extra)
 
 
 @router.put("/assignments/{assignment_id}")
@@ -226,7 +229,7 @@ def update_assignment(assignment_id: str, body: AssignmentPatch, user: User = De
         notify(db, students, "assignment.policy_changed", f"Deadline or policy updated: {a.title}",
                f"Reason: {body.change_reason}. Penalties are recalculated automatically.", link=f"/assignments/{a.id}")
     db.commit()
-    return assignment_out(a)
+    return assignment_out(a, staff=True)
 
 
 @router.delete("/assignments/{assignment_id}")
@@ -262,11 +265,12 @@ def duplicate_assignment(assignment_id: str, body: DuplicateIn, user: User = Dep
     db.add(b)
     db.flush()
     for c in a.criteria:
-        db.add(RubricCriterion(assignment_id=b.id, title=c.title, description=c.description, max_marks=c.max_marks, position=c.position))
+        db.add(RubricCriterion(assignment_id=b.id, title=c.title, description=c.description, max_marks=c.max_marks, position=c.position,
+                               model_answer=c.model_answer))
     audit.record(db, action="assignment.duplicated", entity="assignment", entity_id=b.id, actor_id=user.id, data={"from": a.id})
     db.commit()
     db.refresh(b)
-    return assignment_out(b)
+    return assignment_out(b, staff=True)
 
 
 @router.post("/policy/preview")
@@ -304,7 +308,7 @@ def roster(assignment_id: str, user: User = Depends(current_user), db: Session =
     counts = {}
     for r in rows:
         counts[r["state"]] = counts.get(r["state"], 0) + 1
-    return {"assignment": assignment_out(a, class_name=db.get(ClassRoom, a.class_id).name), "rows": rows, "counts": counts,
+    return {"assignment": assignment_out(a, staff=True, class_name=db.get(ClassRoom, a.class_id).name), "rows": rows, "counts": counts,
             "server_time": clock.now()}
 
 

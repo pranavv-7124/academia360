@@ -1,6 +1,16 @@
 # Setup and development
 
-## Run it on Windows (PowerShell, VS Code terminal)
+## Quick start in VS Code (Windows)
+
+Needs Python 3.11+, Node 20+ and Git. Open the project folder in VS Code, then run these from **Terminal > Run Task**:
+
+1. **1. Set up everything (first time)**: Python environment, PyTorch (GPU build if you have an NVIDIA card), app libraries, Tesseract OCR, face models and demo data.
+2. **2. Train marking model**: downloads the datasets and trains the local marking model. See [MARKING_MODEL.md](MARKING_MODEL.md).
+3. **3. Run the app**: backend on port 8000 and frontend on port 5173. Open http://localhost:5173.
+
+**Run all tests** runs the backend and model tests. The *Run and Debug* panel has debugger setups for the backend and for training.
+
+## Run it by hand on Windows (PowerShell)
 
 Needs Python 3.12+ and Node 20+.
 

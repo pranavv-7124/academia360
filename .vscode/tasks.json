@@ -1,0 +1,67 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "1. Set up everything (first time)",
+      "detail": "Python environment, PyTorch (GPU if you have one), Tesseract OCR, app libraries and the database",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -File scripts/setup.ps1",
+      "problemMatcher": []
+    },
+    {
+      "label": "2. Train marking model",
+      "detail": "Downloads ASAG2024 and Beetle, trains both scorers, calibrates moderate marking, writes ml/reports/report.md",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -File scripts/train.ps1 --htr eval",
+      "problemMatcher": [],
+      "group": "build"
+    },
+    {
+      "label": "Train marking model (quick check, offline)",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -File scripts/train.ps1 --offline --cross off",
+      "problemMatcher": []
+    },
+    {
+      "label": "Train marking model + fine-tune handwriting reader (NVIDIA GPU)",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -File scripts/train.ps1 --htr finetune --epochs 3",
+      "problemMatcher": []
+    },
+    {
+      "label": "Open training report",
+      "type": "shell",
+      "command": "code ml/reports/report.md",
+      "problemMatcher": []
+    },
+    {
+      "label": "Run backend",
+      "type": "shell",
+      "command": "${workspaceFolder}/.venv/Scripts/python.exe -m uvicorn app.main:app --reload --port 8000",
+      "options": { "cwd": "${workspaceFolder}/backend" },
+      "isBackground": true,
+      "problemMatcher": { "pattern": { "regexp": "^x$" }, "background": { "activesBegin": ".", "beginsPattern": "Will watch|Started reloader", "endsPattern": "Application startup complete" } }
+    },
+    {
+      "label": "Run frontend",
+      "type": "shell",
+      "command": "npm run dev",
+      "options": { "cwd": "${workspaceFolder}/frontend" },
+      "isBackground": true,
+      "problemMatcher": { "pattern": { "regexp": "^x$" }, "background": { "activesBegin": ".", "beginsPattern": "VITE", "endsPattern": "Local:" } }
+    },
+    {
+      "label": "3. Run the app",
+      "detail": "Backend on :8000 and frontend on :5173; open http://localhost:5173",
+      "dependsOn": ["Run backend", "Run frontend"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Run all tests",
+      "type": "shell",
+      "command": "${workspaceFolder}/.venv/Scripts/python.exe -m pytest backend/tests ml/tests -q",
+      "group": "test",
+      "problemMatcher": []
+    }
+  ]
+}

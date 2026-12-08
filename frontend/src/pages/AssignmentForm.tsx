@@ -11,7 +11,7 @@ import { policySentences } from "./Assignment";
 
 const ALL_TYPES = ["pdf", "docx", "pptx", "xlsx", "zip", "txt", "md", "py", "java", "c", "cpp", "js", "ts", "sql", "ipynb", "png", "jpg", "jpeg", "mp4"];
 
-type Crit = { id?: string; title: string; description: string; max_marks: number };
+type Crit = { id?: string; title: string; description: string; max_marks: number; model_answer?: string };
 
 function defaultDeadline(tz: string) {
   const d = new Date(Date.now() + 7 * 86400000);
@@ -44,7 +44,9 @@ function FormBody({ classId, initial }: { classId: string; initial?: any }) {
     max_penalty: initial ? (initial.policy.max_penalty ?? "") : 10, min_marks: initial?.policy.min_marks ?? 0,
     allowed_types: (initial?.allowed_types || ["pdf", "docx", "zip"]) as string[], max_file_mb: initial?.max_file_mb ?? 25,
     max_versions: initial?.max_versions ?? 10, graded_version: initial?.graded_version || "latest",
+    marking_style: initial?.marking_style || "moderate",
   }));
+  const [answersOpen, setAnswersOpen] = useState(() => (initial?.criteria || []).some((c: Crit) => c.model_answer));
   const [criteria, setCriteria] = useState<Crit[]>(initial?.criteria || [
     { title: "Concept understanding", description: "", max_marks: 5 }, { title: "Technical accuracy", description: "", max_marks: 5 },
     { title: "Practical implementation", description: "", max_marks: 5 }, { title: "Presentation", description: "", max_marks: 5 },
@@ -66,7 +68,7 @@ function FormBody({ classId, initial }: { classId: string; initial?: any }) {
     rounding: f.day_counting === "working" ? "ceil" : f.rounding,
     max_penalty: f.max_penalty === "" || f.max_penalty === null ? null : Number(f.max_penalty), min_marks: Number(f.min_marks) || 0,
     allowed_types: f.allowed_types, max_file_mb: Number(f.max_file_mb), max_versions: Number(f.max_versions),
-    graded_version: f.graded_version, status, criteria: useRubric ? criteria.map((c) => ({ ...c, max_marks: Number(c.max_marks) })) : [],
+    graded_version: f.graded_version, marking_style: f.marking_style, status, criteria: useRubric ? criteria.map((c) => ({ ...c, max_marks: Number(c.max_marks) })) : [],
     change_reason: change_reason || null,
   });
 
@@ -188,8 +190,37 @@ function FormBody({ classId, initial }: { classId: string; initial?: any }) {
                   <Button size="sm" variant="quiet" icon={<Plus className="size-4" />} onClick={() => setCriteria([...criteria, { title: "", description: "", max_marks: 1 }])}>Add criterion</Button>
                   <p className={cx("text-sm num", rubricOk ? "text-muted" : "font-medium text-missing")}>Total {marks(rubricTotal)} of {marks(Number(f.max_marks))}</p>
                 </div>
+                <div className="border-t border-line pt-3">
+                  <button type="button" onClick={() => setAnswersOpen(!answersOpen)} className="text-sm font-medium text-ink-600 hover:underline" aria-expanded={answersOpen}>
+                    {answersOpen ? "Hide model answers" : "Add model answers (optional, helps AI marking)"}
+                  </button>
+                  {answersOpen && (
+                    <div className="mt-3 space-y-3">
+                      <p className="text-[13px] text-muted">Only teachers see these. The AI compares each student's answer with them, so marks are closer to yours.</p>
+                      {criteria.map((c, i) => (
+                        <Field key={i} label={c.title || `Criterion ${i + 1}`}>
+                          <Textarea rows={2} maxLength={10000} value={c.model_answer || ""} placeholder="What a full-marks answer says"
+                            onChange={(e) => setCriteria(criteria.map((x, j) => j === i ? { ...x, model_answer: e.target.value } : x))} />
+                        </Field>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
+            <div className="mt-5 border-t border-line pt-4">
+              <h3 className="text-sm font-semibold">How should AI suggestions mark?</h3>
+              <p className="text-[13px] text-muted">Suggestions are always drafts. You review every mark before students see it.</p>
+              <div className="mt-3 grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Marking style">
+                {[["lenient", "Lenient", "Credit for every correct idea, even if brief"], ["moderate", "Moderate", "Partial credit and benefit of the doubt (recommended)"],
+                  ["strict", "Strict", "Marks only for points made clearly"]].map(([v, label, hint]) => (
+                  <button key={v} type="button" role="radio" aria-checked={f.marking_style === v} onClick={() => set("marking_style", v)}
+                    className={cx("rounded-xl border px-3 py-2.5 text-left transition-colors", f.marking_style === v ? "border-ink-600 bg-ink-50" : "border-line hover:border-ink-300")}>
+                    <span className="block text-sm font-medium">{label}</span><span className="block text-[12px] leading-snug text-muted">{hint}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
           </Panel>
 
           <Panel className="p-5">

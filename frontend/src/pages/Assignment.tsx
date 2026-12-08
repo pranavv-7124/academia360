@@ -303,9 +303,35 @@ function ResultCard({ a, me, onAppeal }: { a: any; me: any; onAppeal: () => void
       </details>
       <div className="flex items-center justify-between border-t border-line bg-paper/60 px-6 py-3">
         <p className="text-xs text-muted">Released {relative(me.grade.released_at)}{me.grade.ai_assisted ? ". Marked with AI assistance and reviewed by your teacher." : ""}</p>
-        <Button size="sm" variant="secondary" onClick={onAppeal}>Request re-evaluation</Button>
+        <Button size="sm" variant="secondary" onClick={onAppeal}>Ask about my marks</Button>
       </div>
+      <MyQueries assignmentId={a.id} />
     </Panel>
+  );
+}
+
+function MyQueries({ assignmentId }: { assignmentId: string }) {
+  const q = useQuery({ queryKey: ["appeals"], queryFn: () => api<any[]>("/api/appeals") });
+  const mine = (q.data || []).filter((p) => p.assignment_id === assignmentId);
+  if (!mine.length) return null;
+  return (
+    <div className="space-y-3 border-t border-line px-6 py-4">
+      <p className="text-sm font-semibold">Your mark queries</p>
+      {mine.map((p) => (
+        <div key={p.id} className="rounded-xl bg-paper px-4 py-3 text-sm">
+          <div className="flex flex-wrap items-center gap-2 text-[13px]">
+            <span className={cx("rounded px-1.5 py-px text-[12px] font-semibold",
+              p.status === "open" ? "bg-late-soft text-late" : p.outcome ? "bg-ontime-soft text-ontime" : "bg-ink-50 text-ink-700")}>
+              {p.status === "open" ? "Waiting for your teacher" : p.outcome ? "Marks changed" : "Answered"}</span>
+            {p.criteria.length > 0 && <span className="text-muted">{p.criteria.map((c: any) => c.title).join(", ")}</span>}
+            <span className="ml-auto text-muted">{relative(p.created_at)}</span>
+          </div>
+          <p className="mt-1.5 text-muted">{p.message}</p>
+          {p.response && <p className="mt-2 border-l-2 border-ink-300 pl-3">{p.response}</p>}
+          {p.outcome && <p className="mt-1.5 text-[13px] font-medium text-ontime num">{marks(p.outcome.before.awarded)} → {marks(p.outcome.after.awarded)} marks</p>}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -343,19 +369,37 @@ function ExtensionModal({ a, open, onClose, deadlinePassed }: { a: any; open: bo
 }
 
 function AppealModal({ a, open, onClose }: { a: any; open: boolean; onClose: () => void }) {
+  const qc = useQueryClient();
   const [msg, setMsg] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
   const m = useMutation({
-    mutationFn: () => api(`/api/assignments/${a.id}/appeals`, { body: { message: msg } }),
-    onSuccess: () => { toast.success("Re-evaluation requested"); onClose(); setMsg(""); },
+    mutationFn: () => api(`/api/assignments/${a.id}/appeals`, { body: { message: msg, criteria: picked } }),
+    onSuccess: () => { toast.success("Query sent. Your teacher will look at it again."); qc.invalidateQueries({ queryKey: ["appeals"] }); onClose(); setMsg(""); setPicked([]); },
     onError: (e) => toast.error((e as Error).message),
   });
   return (
-    <Modal open={open} onClose={onClose} title="Request re-evaluation" footer={<>
+    <Modal open={open} onClose={onClose} title="Ask about my marks" footer={<>
       <Button variant="ghost" onClick={onClose}>Cancel</Button>
-      <Button loading={m.isPending} disabled={msg.trim().length < 10} onClick={() => m.mutate()}>Send request</Button></>}>
-      <Field label="What should your teacher look at again?" hint="Point to the exact part of your work, such as a page or question.">
-        <Textarea rows={5} value={msg} onChange={(e) => setMsg(e.target.value)} />
-      </Field>
+      <Button loading={m.isPending} disabled={msg.trim().length < 10} onClick={() => m.mutate()} icon={<Send className="size-4" />}>Send query</Button></>}>
+      <div className="space-y-4">
+        {a.criteria.length > 0 && (
+          <fieldset>
+            <legend className="text-sm font-medium">Which parts? <span className="font-normal text-muted">(leave empty for the whole mark)</span></legend>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {a.criteria.map((c: any) => {
+                const on = picked.includes(c.id);
+                return (
+                  <button key={c.id} type="button" aria-pressed={on} onClick={() => setPicked(on ? picked.filter((x) => x !== c.id) : [...picked, c.id])}
+                    className={cx("rounded-full border px-3 py-1.5 text-[13px]", on ? "border-ink-600 bg-ink-50 text-ink-700" : "border-line hover:border-ink-300")}>{c.title}</button>
+                );
+              })}
+            </div>
+          </fieldset>
+        )}
+        <Field label="What should your teacher look at again?" hint="Point to the exact part of your work, like a page or a question, and say why you think it deserves more.">
+          <Textarea rows={5} value={msg} onChange={(e) => setMsg(e.target.value)} />
+        </Field>
+      </div>
     </Modal>
   );
 }

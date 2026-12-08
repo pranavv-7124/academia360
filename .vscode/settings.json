@@ -1,0 +1,11 @@
+{
+  "python.defaultInterpreterPath": "${workspaceFolder}/.venv/Scripts/python.exe",
+  "python.terminal.activateEnvironment": true,
+  "python.testing.pytestEnabled": true,
+  "python.testing.pytestArgs": ["backend/tests", "ml/tests"],
+  "python.analysis.extraPaths": ["backend", "ml"],
+  "files.exclude": { "**/__pycache__": true, "**/.pytest_cache": true, "**/node_modules": true },
+  "search.exclude": { "ml/models": true, "ml/data/*.parquet": true, "frontend/dist*": true, ".hf_cache": true },
+  "terminal.integrated.env.windows": { "PYTHONPATH": "${workspaceFolder}/backend;${workspaceFolder}/ml", "HF_HOME": "${workspaceFolder}/.hf_cache" },
+  "typescript.tsdk": "frontend/node_modules/typescript/lib"
+}

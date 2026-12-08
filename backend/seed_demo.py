@@ -185,7 +185,8 @@ def main():
         post("/api/workspace/holidays", ADMIN, json={"day": (NOW - timedelta(days=12)).date().isoformat(), "name": "Diwali"})
         post("/api/workspace/holidays", ADMIN, json={"day": "2026-12-25", "name": "Christmas"})
 
-        rubric = lambda *parts: [{"title": p[0], "description": p[1], "max_marks": p[2]} for p in parts]
+        rubric = lambda *parts: [{"title": p[0], "description": p[1], "max_marks": p[2], **({"model_answer": p[3]} if len(p) > 3 else {})}
+                                 for p in parts]
 
         TOPICS = {"ER Diagram: Library System": "Unit 1: Data modelling", "Normalisation Worksheet": "Unit 2: Normalisation",
                   "SQL Lab 3: Joins and Aggregates": "Unit 3: SQL", "Mini Project Proposal": "Mini project",
@@ -202,17 +203,24 @@ def main():
 
         a1 = make(dbms, "ER Diagram: Library System", -30, "Design a complete ER diagram for a college library. Include "
                   "entities, attributes, keys, relationships with cardinality, and at least one weak entity. Submit a PDF.",
-                  rubric(("Concept understanding", "Correct entities, keys and relationships", 5),
-                         ("Technical accuracy", "Cardinalities and participation are right", 5),
-                         ("Completeness", "Weak entity, many-to-many resolved", 5),
-                         ("Presentation", "Readable diagram and explanation", 5)))
+                  rubric(("Concept understanding", "Correct entities, keys and relationships", 5,
+                          "Entities Book, Member, Loan and Author with primary keys marked; relationships Member borrows Book through Loan, "
+                          "Book written by Author."),
+                         ("Technical accuracy", "Cardinalities and participation are right", 5,
+                          "One member has many loans; each loan is for one book copy; book and author is many-to-many; total participation "
+                          "of Loan in borrows."),
+                         ("Completeness", "Weak entity, many-to-many resolved", 5,
+                          "Fine is a weak entity identified by Loan through an identifying relationship; the Book and Author many-to-many "
+                          "is resolved with an associative entity Writes."),
+                         ("Presentation", "Readable diagram and explanation", 5,
+                          "Clear notation with a legend, keys underlined, and a short explanation of each design choice.")))
         a2 = make(dbms, "Normalisation Worksheet", -14, "Normalise the given relations to 3NF and BCNF. Show functional "
                   "dependencies and prove the decomposition is lossless.",
                   rubric(("Functional dependencies", "", 6), ("Decomposition", "", 8), ("Justification", "", 6)),
                   day_counting="working")
         a3 = make(dbms, "SQL Lab 3: Joins and Aggregates", -3, "Write SQL queries for the 8 questions in the lab sheet. "
                   "Upload a single .sql file.", rubric(("Correctness", "", 12), ("Query quality", "", 5), ("Comments", "", 3)),
-                  allowed_types=["sql", "txt"], penalty_unit="hour", penalty_rate=0.5, max_penalty=6, kind="code",
+                  allowed_types=["sql", "txt"], penalty_unit="hour", penalty_rate=0.5, max_penalty=6, kind="code", marking_style="strict",
                   hard_cutoff=(NOW + timedelta(days=4)).replace(hour=18, minute=29).isoformat())
         a4 = make(dbms, "Mini Project Proposal", 5, "Submit a 2-page proposal for your DBMS mini project: problem, scope, "
                   "ER sketch and tech stack.", rubric(("Problem clarity", "", 4), ("Scope", "", 3), ("Design", "", 3)), max_marks=10)
@@ -266,6 +274,12 @@ def main():
             put(f"/api/assignments/{a1['id']}/grade/{row['student']['id']}", T, json={
                 "criteria_scores": {cr["id"]: {"score": sc, "comment": ""} for cr, sc in zip(crit1, base)},
                 "feedback": fb})
+        # the two students who query their marks below got lower marks on what they query
+        for s_, sc, fb in ((studs[2], [3.5, 3, 2, 3.5], "Good entities, but the weak entity and its identifying relationship are missing."),
+                           (studs[4], [4, 2.5, 4, 4], "Cardinalities are not shown for Member and Loan.")):
+            if any(r["student"]["id"] == s_["user"]["id"] and r["submission"] for r in ws["rows"]):
+                put(f"/api/assignments/{a1['id']}/grade/{s_['user']['id']}", T, json={
+                    "criteria_scores": {cr["id"]: {"score": v, "comment": ""} for cr, v in zip(crit1, sc)}, "feedback": fb})
         post(f"/api/assignments/{a1['id']}/release", T, json={})
 
         # A2 (working days): mixed; graded but some not released yet
@@ -313,8 +327,24 @@ def main():
             "requested_deadline": (NOW + timedelta(days=7)).replace(hour=18, minute=29).isoformat()})
         post(f"/api/assignments/{a3['id']}/extensions", studs[2]["token"], json={
             "kind": "exemption", "reason": "I was admitted to hospital with dengue from 2nd to 6th. Discharge summary available."})
+        crit_by = {c["title"]: c["id"] for c in a1["criteria"]}
         post(f"/api/assignments/{a1['id']}/appeals", studs[2]["token"], json={
-            "message": "I think my weak entity Fine was overlooked — it is on page 1 with its identifying relationship to Loan."})
+            "message": "I think my weak entity Fine was overlooked. It is on page 1 with its identifying relationship to Loan.",
+            "criteria": [crit_by["Completeness"]]})
+        clock.freeze(NOW - timedelta(hours=26))
+        q = post(f"/api/assignments/{a1['id']}/appeals", studs[4]["token"], json={
+            "message": "The cardinality between Member and Loan is shown as 1 to many on page 2, under the diagram.",
+            "criteria": [crit_by["Technical accuracy"]]})
+        clock.freeze(NOW - timedelta(hours=20))
+        cur = c.get(f"/api/appeals/{q['id']}", headers={"Authorization": f"Bearer {T}"}).json()
+        tech = next(r for r in cur["rubric"] if r["title"] == "Technical accuracy")
+        post(f"/api/appeals/{q['id']}/resolve", T, json={
+            "status": "resolved", "response": "You're right, it's on page 2. I've added a mark.",
+            "criteria_scores": {tech["id"]: min(5, (tech["current"] or 0) + 1)}})
+        clock.freeze(NOW - timedelta(hours=5))
+        post(f"/api/assignments/{a2['id']}/appeals", studs[0]["token"], json={
+            "message": "For Q3 I proved the decomposition is lossless using the common attribute as a key of R2. Could you check the justification again?",
+            "criteria": [next(c["id"] for c in a2["criteria"] if c["title"] == "Justification")]})
         clock.freeze(NOW - timedelta(hours=2))
         c.post(f"/api/assignments/{a4['id']}/comments", headers={"Authorization": f"Bearer {studs[1]['token']}"},
                json={"body": "Ma'am, can the proposal include a team of 3?"})
