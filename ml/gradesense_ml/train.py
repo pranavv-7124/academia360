@@ -130,7 +130,7 @@ def main(argv=None) -> int:
         log(f"  using {cache.name}: {len(df)} answers (pass --refresh to download again)")
     else:
         df = D.build(cache, a.sources, log)
-    parts = D.split(df, dev=0.15 if a.offline else 0.1, test=0.2 if a.offline else 0.15)
+    parts = D.split(df, dev=0.15, test=0.15)
     train, dev, test = parts["train"], parts["dev"], parts["test"]
     if a.limit and len(train) > a.limit:
         train = train.sample(a.limit, random_state=7).reset_index(drop=True)
@@ -172,7 +172,8 @@ def main(argv=None) -> int:
         shutil.rmtree(out / "cross", ignore_errors=True)
 
     log("4/5 Calibrating fair, moderate marking")
-    policy, dev_styles = fit_policy(raw_dev, unc_dev, dev["score"].to_numpy(float))
+    policy, dev_styles = fit_policy(raw_dev, unc_dev, dev["score"].to_numpy(float), dev["group"].to_numpy())
+    log(f"  calibration: {dev_styles['calibration']['chosen']} (cross-validated MAE {dev_styles['calibration']['cv_mae']})")
     policy.save(out / "policy.json")
     test_styles = {s: metrics(policy.apply(raw_test, unc_test, s), test["score"]) for s in ("lenient", "moderate", "strict")}
     stages["calibrated (no leaning)"] = metrics(policy.calibrate(raw_test), test["score"])

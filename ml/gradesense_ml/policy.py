@@ -80,28 +80,60 @@ class Policy:
         return cls(**json.loads(path.read_text()))
 
 
-def fit(raw: np.ndarray, uncertainty: np.ndarray, gold: np.ndarray) -> tuple[Policy, dict]:
-    """Fit calibration and pick lean/nudge per style on held-out answers."""
-    from sklearn.isotonic import IsotonicRegression
-
-    iso = IsotonicRegression(y_min=0, y_max=1, out_of_bounds="clip").fit(raw, gold)
+def _calibrator(kind: str, raw: np.ndarray, gold: np.ndarray):
+    """A monotone map from raw score to human mark, as 41 points from 0 to 1."""
     xs = np.linspace(0, 1, 41)
-    pol = Policy(iso_x=xs.tolist(), iso_y=iso.predict(xs).tolist(), styles={})
-    cal = pol.calibrate(raw)
-    report = {}
+    if kind == "identity":
+        return xs, xs.copy()
+    if kind == "linear":
+        a, b = np.polyfit(raw, gold, 1)
+        return xs, np.clip(a * xs + b, 0, 1)
+    from sklearn.isotonic import IsotonicRegression
+    iso = IsotonicRegression(y_min=0, y_max=1, out_of_bounds="clip").fit(raw, gold)
+    ys = iso.predict(xs)
+    if kind == "isotonic-shrunk":  # halfway between isotonic and no change: steadier with few questions
+        ys = 0.5 * ys + 0.5 * xs
+    return xs, ys
+
+
+def fit(raw: np.ndarray, uncertainty: np.ndarray, gold: np.ndarray, groups=None) -> tuple[Policy, dict]:
+    """Fit calibration and pick lean/nudge per style on held-out answers.
+
+    The calibration method is chosen by cross-validation across questions (each fold leaves whole
+    questions out), so it is judged on questions it wasn't fitted to, like a teacher's new assignment.
+    The styles are then tuned on the same out-of-fold calibrated scores.
+    """
+    raw, uncertainty, gold = (np.asarray(v, float) for v in (raw, uncertainty, gold))
+    groups = np.asarray(groups if groups is not None else np.arange(len(raw)))
+    uniq = np.unique(groups)
+    folds = np.array_split(np.random.default_rng(7).permutation(uniq), min(5, len(uniq))) if len(uniq) >= 2 else [uniq]
+    oof, scores = {}, {}
+    for kind in ("identity", "linear", "isotonic-shrunk", "isotonic"):
+        pred = np.empty_like(raw)
+        for f in folds:
+            held = np.isin(groups, f)
+            fit_on = ~held if (~held).any() else held
+            xs, ys = _calibrator(kind, raw[fit_on], gold[fit_on])
+            pred[held] = np.interp(raw[held], xs, ys)
+        oof[kind], scores[kind] = pred, metrics(pred, gold)["mae"]
+    best = min(scores, key=scores.get)
+    xs, ys = _calibrator(best, raw, gold)
+    pol = Policy(iso_x=xs.tolist(), iso_y=list(map(float, ys)), styles={})
+    cal = oof[best]
+    report = {"calibration": {"chosen": best, "cv_mae": {k: round(v, 4) for k, v in scores.items()}}}
     for style, target in HARSH_TARGET.items():
-        best, best_key = None, None
+        best_s, best_key = None, None
         for lean in np.arange(0, 2.01, 0.1):
-            for nudge in np.arange(0, 0.205, 0.01):
+            for nudge in np.arange(-0.15, 0.205, 0.01):
                 pred = np.clip(cal + lean * uncertainty + nudge, 0, 1)
                 m = metrics(pred, gold)
                 feasible = m["harsh_rate"] <= target
-                # feasible settings first, then the most accurate; among infeasible ones, the least harsh
+                # feasible settings first, then the most accurate without drifting generous; otherwise the least harsh
                 key = (0, m["mae"] + 0.5 * m["generous_rate"]) if feasible else (1, m["harsh_rate"])
                 if best_key is None or key < best_key:
-                    best_key, best = key, {"lean": round(float(lean), 2), "nudge": round(float(nudge), 3), **m}
-        pol.styles[style] = {"lean": best["lean"], "nudge": best["nudge"]}
-        report[style] = best
+                    best_key, best_s = key, {"lean": round(float(lean), 2), "nudge": round(float(nudge), 3), **m}
+        pol.styles[style] = {"lean": best_s["lean"], "nudge": best_s["nudge"]}
+        report[style] = best_s
     return pol, report
 
 

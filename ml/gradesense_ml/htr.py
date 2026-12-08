@@ -24,13 +24,21 @@ def error_rates(pred: list[str], gold: list[str]) -> dict:
     return {"cer": round(chars, 4), "wer": round(words, 4), "lines": len(gold)}
 
 
+def _iam(split: str, n: int):
+    """n random lines from one IAM split. Downloads only that split's file, not the whole dataset."""
+    from datasets import Image, load_dataset
+    ds = load_dataset("Teklia/IAM-line", data_files={split: f"data/{split}.parquet"}, split=split)
+    ds = ds.cast_column("image", Image())
+    return ds.shuffle(seed=7).select(range(min(n, len(ds))))
+
+
 def evaluate(model_name: str, lines: int = 200, batch_size: int = 8, log=print) -> dict:
     import torch
     from datasets import load_dataset
     from transformers import TrOCRProcessor, VisionEncoderDecoderModel
 
     dev = "cuda" if torch.cuda.is_available() else "cpu"
-    ds = load_dataset("Teklia/IAM-line", split="test").shuffle(seed=7).select(range(lines))
+    ds = _iam("test", lines)
     proc = TrOCRProcessor.from_pretrained(model_name)
     model = VisionEncoderDecoderModel.from_pretrained(model_name).to(dev).eval()
     preds, t = [], time.time()
@@ -54,7 +62,7 @@ def finetune(out: Path, base: str = SMALL, max_lines: int = 3000, epochs: int = 
     from transformers import TrOCRProcessor, VisionEncoderDecoderModel
 
     dev = "cuda" if torch.cuda.is_available() else "cpu"
-    ds = load_dataset("Teklia/IAM-line", split="train").shuffle(seed=7).select(range(max_lines))
+    ds = _iam("train", max_lines)
     proc = TrOCRProcessor.from_pretrained(base)
     model = VisionEncoderDecoderModel.from_pretrained(base).to(dev)
     model.config.decoder_start_token_id = proc.tokenizer.cls_token_id or proc.tokenizer.bos_token_id

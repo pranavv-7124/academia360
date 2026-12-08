@@ -110,12 +110,21 @@ def build(out: Path, sources: list[str], log=print) -> pd.DataFrame:
 
 
 def split(df: pd.DataFrame, seed: int = 7, dev: float = 0.1, test: float = 0.15) -> dict[str, pd.DataFrame]:
-    """Split by question, so dev and test only contain questions the model never trained on."""
-    groups = sorted(df["group"].unique())
-    rng = pd.Series(groups).sample(frac=1.0, random_state=seed).tolist()
-    n = len(rng)
-    n_test, n_dev = max(1, int(n * test)), max(1, int(n * dev))
-    test_g, dev_g = set(rng[:n_test]), set(rng[n_test:n_test + n_dev])
+    """Split by question, so dev and test only contain questions the model never trained on.
+
+    Questions are assigned within each source, so train, dev and test have the same mix of datasets.
+    Sources grade on different scales; a dev set dominated by one source would teach the
+    calibration the wrong adjustment for the others.
+    """
+    test_g, dev_g = set(), set()
+    for i, (src, part) in enumerate(sorted(df.groupby("source"), key=lambda x: x[0])):
+        groups = pd.Series(sorted(part["group"].unique())).sample(frac=1.0, random_state=seed + i).tolist()
+        n = len(groups)
+        if n < 3:  # too few questions to hold any out
+            continue
+        n_test, n_dev = max(1, round(n * test)), max(1, round(n * dev))
+        test_g |= set(groups[:n_test])
+        dev_g |= set(groups[n_test:n_test + n_dev])
     return {"train": df[~df["group"].isin(test_g | dev_g)].reset_index(drop=True),
             "dev": df[df["group"].isin(dev_g)].reset_index(drop=True),
             "test": df[df["group"].isin(test_g)].reset_index(drop=True)}

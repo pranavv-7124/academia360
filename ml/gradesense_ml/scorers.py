@@ -47,7 +47,8 @@ class ClassicScorer:
 
         self.idf = F.build_idf(list(train["reference"].unique()) + list(train["question"].unique()))
         x, y, w = self._x(train), train["score"].to_numpy(float), source_weights(train)
-        common = dict(max_iter=400, learning_rate=0.05, max_leaf_nodes=31, min_samples_leaf=20, l2_regularization=0.1, random_state=7)
+        leaf = max(3, min(20, len(train) // 50))  # small data (the offline starter set) needs smaller leaves
+        common = dict(max_iter=400, learning_rate=0.05, max_leaf_nodes=31, min_samples_leaf=leaf, l2_regularization=0.1, random_state=7)
         t = time.time()
         self.models = {"mean": HistGradientBoostingRegressor(loss="squared_error", **common).fit(x, y, sample_weight=w),
                        "q20": HistGradientBoostingRegressor(loss="quantile", quantile=0.2, **common).fit(x, y, sample_weight=w),
