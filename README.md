@@ -87,7 +87,7 @@ It is built not to be harsh:
 - With an AI key as well, both mark the work. Where they disagree, the teacher is told, and moderate marking suggests the higher mark.
 - Teachers can add a **model answer** to each criterion, visible only to staff, so suggestions follow their own marking.
 
-Every suggestion is a draft. The teacher makes the final call. [How the model works and how to train it →](docs/MARKING_MODEL.md)
+On answers to questions it never saw, the fine-tuned model is off by 0.21 of the marks on average, and moderate marking keeps students marked well below a human examiner to 3.2%. The handwriting reader gets 95% of characters right on real handwriting. Every suggestion is a draft. The teacher makes the final call. [How the model works, full results and how to train it →](docs/MARKING_MODEL.md)
 
 <img src="docs/screenshots/marking-style.png" alt="Assignment form with model answers per criterion and the Lenient, Moderate and Strict marking styles" width="900" />
 

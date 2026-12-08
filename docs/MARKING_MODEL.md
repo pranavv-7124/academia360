@@ -66,6 +66,25 @@ scripts/train.ps1 --htr finetune          # also fine-tune the handwriting reade
 scripts/train.ps1 --epochs 3 --batch-size 32
 ```
 
+## Results from a real training run
+
+Trained on a laptop with an RTX 3050 (6 GB) in 20.5 minutes: 12,484 answers for training, 2,412 for calibration, and 2,376 answers to **questions the model never saw** for testing.
+
+| Scorer | MAE | QWK |
+|---|---|---|
+| Classic (features + gradient boosting) | 0.256 | 0.420 |
+| Transformer (fine-tuned cross-encoder) | **0.212** | 0.545 on dev questions |
+
+| Marking style | MAE | Marked too low | Marked too high |
+|---|---|---|---|
+| Strict | 0.212 | 10.3% | 25.0% |
+| **Moderate** (default) | 0.247 | **3.2%** | 38.2% |
+| Lenient | 0.273 | 1.3% | 45.2% |
+
+Moderate keeps the share of students marked well below a human examiner at 3.2%, inside its 6% limit. The price is that it leans generous more often; that is the trade-off at this accuracy, and why every suggestion is a draft the teacher reviews. Model answers from teachers, and the cloud AI as a second check, both narrow the gap.
+
+Handwriting reader (`microsoft/trocr-base-handwritten`) on 200 IAM test lines: **5.1% character error rate, 12.1% word error rate.**
+
 ## Reading the report
 
 | Measure | Meaning | Aim for |
