@@ -142,3 +142,22 @@ def test_line_segmentation_finds_lines():
 
     lines = text_lines(preprocess(_page_image(["first line of text", "second line", "third"], angle=0)))
     assert len(lines) == 3
+
+
+def test_asag2024_reads_only_the_split_files(tmp_path, monkeypatch):
+    import pandas as pd
+    import huggingface_hub
+    files = {}
+    for i, name in enumerate(("train.parquet", "validation.parquet", "test.parquet")):
+        df = pd.DataFrame({"question": [f"Q{i}?"], "provided_answer": [f"answer {i}"], "reference_answer": ["ref"],
+                           "normalized_grade": [0.5], "data_source": ["SAF"], "grade": [5.0], "__index_level_0__": [i]})
+        if i == 1:
+            df["index"] = [9]  # the extra column that broke the standard loader
+        files[name] = tmp_path / name
+        df.to_parquet(files[name])
+    seen = []
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", lambda repo, name, repo_type=None: seen.append(name) or str(files[name]))
+    out = D.load_asag2024()
+    assert seen == ["train.parquet", "validation.parquet", "test.parquet"]
+    assert len(out) == 3 and set(out["source"]) == {"asag2024/SAF"}
+    assert D.has_sources(out, ["asag2024"]) and not D.has_sources(out, ["asag2024", "beetle"])

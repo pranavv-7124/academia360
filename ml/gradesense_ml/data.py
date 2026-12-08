@@ -56,10 +56,13 @@ def load_starter() -> pd.DataFrame:
 
 
 def load_asag2024() -> pd.DataFrame:
-    from datasets import load_dataset
+    # The repository also holds a combined copy and an unrelated ranking folder with other columns,
+    # so read only the three split files, and only the columns we use.
+    from huggingface_hub import hf_hub_download
+    cols = ["question", "provided_answer", "reference_answer", "normalized_grade", "data_source"]
     parts = []
-    for split, ds in load_dataset("Meyerger/ASAG2024").items():
-        d = ds.to_pandas()
+    for name in ("train.parquet", "validation.parquet", "test.parquet"):
+        d = pd.read_parquet(hf_hub_download("Meyerger/ASAG2024", name, repo_type="dataset"), columns=cols)
         parts.append(pd.DataFrame({"question": d["question"], "reference": d["reference_answer"], "answer": d["provided_answer"],
                                    "score": d["normalized_grade"], "source": "asag2024/" + d["data_source"].astype(str)}))
     return _clean(pd.concat(parts, ignore_index=True))
@@ -77,6 +80,12 @@ def load_beetle() -> pd.DataFrame:
 
 
 SOURCES = {"asag2024": load_asag2024, "beetle": load_beetle}
+
+
+def has_sources(df: pd.DataFrame, sources: list[str]) -> bool:
+    """Whether a cached table contains every requested source (a source that failed to download is missing)."""
+    have = set(df["source"].str.split("/").str[0])
+    return all(s in have for s in sources)
 
 
 def build(out: Path, sources: list[str], log=print) -> pd.DataFrame:

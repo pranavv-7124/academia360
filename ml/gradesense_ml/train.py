@@ -125,7 +125,7 @@ def main(argv=None) -> int:
     cache = ROOT / "data" / ("starter.parquet" if a.offline else "asag.parquet")
     if a.offline:
         df = D.load_starter()
-    elif cache.exists() and not a.refresh:
+    elif cache.exists() and not a.refresh and D.has_sources(pd.read_parquet(cache, columns=["source"]), a.sources):
         df = pd.read_parquet(cache)
         log(f"  using {cache.name}: {len(df)} answers (pass --refresh to download again)")
     else:
