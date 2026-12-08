@@ -36,7 +36,7 @@ function fresh(): State {
   const dt = /^(created_at|updated_at|deadline|opens_at|hard_cutoff|received_at|requested_deadline|granted_deadline|decided_at|released_at|resolved_at|at|verified_at|cgpa_updated_at|expires_at|used_at)$/;
   for (const rows of Object.values(data.tables)) for (const r of rows) for (const k of Object.keys(r))
     if (dt.test(k) && typeof r[k] === "string") r[k] = new Date(new Date(r[k]).getTime() + shift).toISOString();
-  const st: State = { v: 2, tables: data.tables, files: data.files, secret: uid() + uid() };
+  const st: State = { v: 3, tables: data.tables, files: data.files, secret: uid() + uid() };
   S = st;
   for (const s of T("submissions")) s.signature = sign(s);
   // rebuild the hash chain over the shifted timestamps
@@ -48,7 +48,7 @@ function fresh(): State {
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) { const st = JSON.parse(raw); if (st.v === 2) { S = st; return; } }
+    if (raw) { const st = JSON.parse(raw); if (st.v === 3) { S = st; return; } }
   } catch { /* storage unavailable or corrupt */ }
   S = fresh();
   persist();
