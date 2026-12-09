@@ -49,7 +49,15 @@ Students sign up with their **college ID card** and a **live camera check**:
 
 **Students are approved automatically.** If every check passes, the account is ready at once, with no admin in the loop. ID photos are often four or five years old, so a looser face match is still accepted when the ID number, name and college on the card all match and the live check passed: a stranger would need this person's card, their details and a close likeness all at once. If a photo just isn't clear, the student gets specific tips and retakes it. Only real exceptions reach the college admin: a face that looks like another account, no camera, or a face that still can't be matched after three tries. Clear failures create no account at all.
 
-The face thresholds are calibrated on public cross-age face pairs (CALFW and AgeDB-30) with one photo of each pair made to look like a printed ID photo, so strangers pass on the face alone at most 0.1% of the time.
+The face thresholds are calibrated on 6,000 public cross-age face pairs (CALFW and AgeDB-30, where photos of one person can be decades apart, a far harder test than a 4-5 year old college card), with one photo of each pair made to look like a small, faded printed ID photo:
+
+| | Before | Now |
+|---|---|---|
+| Real students accepted (with matching card details) | 72.1% | **85.4%** |
+| Real students refused outright | 4.6% | **1.1%** |
+| Strangers accepted on face alone | 0.4% | **0.07%** |
+
+Everyone else gets a retake with tips rather than a refusal.
 
 **Nobody can make themselves a teacher.** Staff join only through a single-use, expiring invite from a college admin, or through a request that an admin approves, and they verify with their staff ID too. Sign-up attempts are rate-limited and logged, ID images are deleted once a decision is made, and the person's consent is recorded.
 

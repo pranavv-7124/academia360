@@ -8,7 +8,7 @@ Needs Python 3.11+, Node 20+ and Git. Open the project folder in VS Code, then r
 2. **2. Train marking model**: downloads the datasets and trains the local marking model. See [MARKING_MODEL.md](MARKING_MODEL.md).
 3. **3. Run the app**: backend on port 8000 and frontend on port 5173. Open http://localhost:5173.
 
-**Calibrate face matching** (optional, a few minutes) scores cross-age face pairs from CALFW and AgeDB-30, with one photo of each pair made to look like a printed ID photo, and writes the sign-up face thresholds to `backend/models/face_policy.json` and a report to `ml/reports/faces.md`. It refuses to write thresholds that would let strangers through more than 0.5% of the time.
+**Calibrate face matching** (optional, a few minutes) scores cross-age face pairs from CALFW and AgeDB-30, with one photo of each pair made to look like a printed ID photo, and writes the sign-up face thresholds to `backend/models/face_policy.json` and a report to `ml/reports/faces.md`. It refuses to write thresholds that would let strangers through more than 0.5% of the time. The committed thresholds (accept 0.401, accept with matching card details 0.31, refuse below 0.10) come from a 6,000-pair run.
 
 **Run all tests** runs the backend and model tests. The *Run and Debug* panel has debugger setups for the backend and for training.
 

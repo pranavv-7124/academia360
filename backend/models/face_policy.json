@@ -1,0 +1,15 @@
+{
+  "accept": 0.401,
+  "accept_with_evidence": 0.31,
+  "reject": 0.1,
+  "duplicate": 0.5,
+  "source": "calibrated on calfw, agedb_30 (6000 pairs, ID-card look simulated)",
+  "created": "2026-12-09",
+  "rates": {
+    "genuine_accepted_face_alone": 0.6553302812295618,
+    "genuine_accepted_with_evidence": 0.8544800523217789,
+    "genuine_refused_outright": 0.01144538914323087,
+    "impostor_accepted_face_alone": 0.0006798096532970768,
+    "impostor_in_evidence_band": 0.01937457511896669
+  }
+}
