@@ -111,7 +111,7 @@
     {
       "label": "Run all tests",
       "type": "shell",
-      "command": "${workspaceFolder}/.venv/Scripts/python.exe -m pytest backend/tests ml/tests -q",
+      "command": "${workspaceFolder}/.venv/Scripts/python.exe -m pytest backend/tests ml/tests -q -p no:hypothesispytest",
       "group": "test",
       "problemMatcher": []
     }
