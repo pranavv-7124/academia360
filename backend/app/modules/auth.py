@@ -159,30 +159,46 @@ async def _verify_and_create(request: Request, db: Session, *, kind: str, role: 
         data = identity.read_id_card(card, card_type)
         identity.check_card(report, data, role=role, name=name, id_number=roll, institution_names=accounts.institution_names(ws))
     except gradesense.AIUnavailable:
-        report.add("card", "College ID card", identity.REVIEW, "The card couldn't be read automatically. An admin will check it by hand.")
+        report.add("card", "College ID card", identity.REVIEW, "The card reader isn't available right now, so your college admin will check it.", identity.ADMIN)
 
     face = None
     try:
         face = identity.check_faces(report, card_image=card, frames=shots, challenge=True)
         if not live:
-            report.checks = [c for c in report.checks if c.key != "liveness"]
-            report.add("liveness", "Liveness", identity.REVIEW, "Photos were uploaded instead of taken live. An admin will check them.")
+            report.add("liveness", "Liveness", identity.REVIEW, "Photos were uploaded instead of taken live (no camera), so your "
+                       "college admin will compare them.", identity.ADMIN)
     except faces.FaceServiceUnavailable:
-        report.add("face", "Face match", identity.REVIEW, "Face matching isn't available right now. An admin will compare the photos.")
+        report.add("face", "Face match", identity.REVIEW, "Face matching isn't available right now, so your college admin will compare the photos.", identity.ADMIN)
 
     if face:
         others = [(u.id, u.face_embedding) for u in db.execute(
             select(User).where(User.workspace_id == ws.id, User.face_embedding.is_not(None))).scalars()]
         identity.check_duplicates(report, face[0].feature, others)
 
-    outcome = report.outcome
-    if outcome == identity.FAIL:
-        failed = "; ".join(c.detail for c in report.checks if c.result == identity.FAIL)
-        _attempt(db, ws, email, ip, roll, "failed", failed)
-        raise HTTPException(422, {"message": "We couldn't verify your identity.", "report": report.as_dict()})
+    identity.finalise(report)
+    decision = report.decision
+    if decision == "retake":
+        # Don't lock out a real student whose card photo is just very old: after two retakes, a person decides.
+        earlier = db.scalar(select(func.count()).select_from(VerificationAttempt).where(
+            VerificationAttempt.workspace_id == ws.id, func.upper(VerificationAttempt.roll_number) == roll,
+            VerificationAttempt.outcome == "retake", VerificationAttempt.created_at >= clock.now() - timedelta(days=1)))
+        only_face = all(c.key in ("face", "card_photo") for c in report.checks if c.result == identity.REVIEW)
+        if earlier >= 2 and only_face:
+            for c in report.checks:
+                if c.result == identity.REVIEW:
+                    c.fix = identity.ADMIN
+                    c.detail = "Your face couldn't be matched to the card photo automatically after three tries, so your college admin will compare them."
+            decision = report.decision
+    if decision in ("rejected", "retake"):
+        problems = "; ".join(c.detail for c in report.checks if c.result != identity.PASS)
+        _attempt(db, ws, email, ip, roll, "failed" if decision == "rejected" else "retake", problems)
+        msg = "We couldn't verify your identity." if decision == "rejected" else "Almost there. Fix the items below and try again."
+        raise HTTPException(422, {"message": msg, "retake": decision == "retake", "report": report.as_dict()})
 
-    auto = outcome == identity.PASS and (
-        (kind == "student_signup" and ws.auto_approve) or (kind == "teacher_invite"))
+    outcome = report.outcome
+    # Students are approved automatically when every check passes (a college can switch this off);
+    # invited staff likewise. Teachers asking without an invite always wait for an admin.
+    auto = decision == "approved" and ((kind == "student_signup" and ws.auto_approve) or kind == "teacher_invite")
     user = accounts.create_user(db, name=name, email=email, password=password, role=role, workspace_id=ws.id,
                                 status="verified" if auto else "pending", roll_number=roll, **fields)
     if face:
@@ -198,10 +214,11 @@ async def _verify_and_create(request: Request, db: Session, *, kind: str, role: 
         accounts.delete_identity_files(req)
     if invite:
         invite.used_at = clock.now()
-    _attempt(db, ws, email, ip, roll, "verified" if auto else "pending", outcome)
+    _attempt(db, ws, email, ip, roll, "verified" if auto else "pending", decision)
     audit.record(db, action="user.verified" if auto else "user.verification_requested", entity="user", entity_id=user.id,
                  actor_id=user.id, workspace_id=ws.id,
-                 data={"role": role, "kind": kind, "outcome": outcome, "face_score": report.face_score})
+                 data={"role": role, "kind": kind, "outcome": outcome, "decision": decision, "face_score": report.face_score,
+                       "face_tier": report.face_tier})
     if not auto:
         admins = [a.id for a in db.execute(select(User).where(User.workspace_id == ws.id, User.role == "admin")).scalars()]
         label = "Teacher access request" if role == "teacher" else "Student verification"

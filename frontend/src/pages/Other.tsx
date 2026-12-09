@@ -4,6 +4,7 @@ import { NotesReviewQueue } from "../components/Community";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { MarkQueries } from "../components/MarkQueries";
+import { teamLine } from "../lib/site";
 import { toast } from "sonner";
 import { Avatar, Button, Empty, ErrorState, Field, Input, Modal, PageLoader, Panel, Section, Select, StatePill, Tabs, Textarea, cx } from "../components/ui";
 import { api, download } from "../lib/api";
@@ -278,6 +279,11 @@ export function SettingsPage() {
         </>
       )}
       <p className="flex items-center gap-2 text-xs text-muted"><CheckCircle2 className="size-3.5" />Signed in as {user?.email}</p>
+      <p className="border-t border-line pt-5 text-[13px] text-muted">
+        Academia 360 is built by {teamLine()}. <Link to="/about" className="font-medium text-ink-600 hover:underline">About us</Link>
+        {" · "}<Link to="/about#contact" className="font-medium text-ink-600 hover:underline">Contact</Link>
+        {" · "}<Link to="/privacy" className="font-medium text-ink-600 hover:underline">Privacy</Link>
+      </p>
     </div>
   );
 }

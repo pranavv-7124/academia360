@@ -43,11 +43,13 @@ Academia 360 replaces that with one system where every account belongs to a veri
 Students sign up with their **college ID card** and a **live camera check**:
 
 1. The ID card photo is read by a vision model, and the name, PRN, college and validity date on it are compared with what the student typed.
-2. The face on the card is matched against a live photo from the camera, using OpenCV's YuNet face detector and SFace face recognition.
+2. The face on the card is matched against a live photo from the camera, using OpenCV's YuNet face detector and SFace face recognition. The card photo is cut out at full resolution, enlarged and cleaned up, and both faces are read plain and mirrored, which steadies the match for small, faded printed photos.
 3. A head-turn prompt makes it harder to pass with a printed photo.
 4. The face is compared with every existing account, so one person can't hold two accounts, and each PRN can only be registered once.
 
-If every check passes, the account is ready at once. If something is unclear, such as a name that only partly matches, it goes to the college admin's review queue with the card, the photos and the exact reasons. Clear failures create no account at all.
+**Students are approved automatically.** If every check passes, the account is ready at once, with no admin in the loop. ID photos are often four or five years old, so a looser face match is still accepted when the ID number, name and college on the card all match and the live check passed: a stranger would need this person's card, their details and a close likeness all at once. If a photo just isn't clear, the student gets specific tips and retakes it. Only real exceptions reach the college admin: a face that looks like another account, no camera, or a face that still can't be matched after three tries. Clear failures create no account at all.
+
+The face thresholds are calibrated on public cross-age face pairs (CALFW and AgeDB-30) with one photo of each pair made to look like a printed ID photo, so strangers pass on the face alone at most 0.1% of the time.
 
 **Nobody can make themselves a teacher.** Staff join only through a single-use, expiring invite from a college admin, or through a request that an admin approves, and they verify with their staff ID too. Sign-up attempts are rate-limited and logged, ID images are deleted once a decision is made, and the person's consent is recorded.
 
@@ -188,7 +190,7 @@ flowchart LR
 
 ## Quality
 
-There are 87 automated tests: 78 for the app, run on both SQLite and PostgreSQL, and 9 for the marking model. The FairDeadline engine is covered by unit tests plus 600 randomized property checks: results are deterministic, penalties never go negative or exceed the cap, final marks never drop below the floor, and submitting later never costs less. Other tests cover the complete API workflow, permissions, file validation, receipt verification and tamper detection on the audit log. Study tests check that private comments stay private, To-do buckets, the calendar feed (including turning an old address off), focus streaks and the personal data export. Marking tests check that model answers stay hidden from students, that moderate marking rounds up and takes the higher of two disagreeing checks, that a noisy, tilted scan is read correctly, that unreadable pages never cost marks, and the full mark-query flow. Identity tests cover name matching (including initials and surname-first cards), mismatched or expired cards, someone else's card, duplicate faces and PRNs, rate limiting, teacher invites and requests, admin review, CGPA import and suspension.
+There are 96 automated tests: 82 for the app, run on both SQLite and PostgreSQL, and 14 for the marking and face-matching models. The FairDeadline engine is covered by unit tests plus 600 randomized property checks: results are deterministic, penalties never go negative or exceed the cap, final marks never drop below the floor, and submitting later never costs less. Other tests cover the complete API workflow, permissions, file validation, receipt verification and tamper detection on the audit log. Study tests check that private comments stay private, To-do buckets, the calendar feed (including turning an old address off), focus streaks and the personal data export. Marking tests check that model answers stay hidden from students, that moderate marking rounds up and takes the higher of two disagreeing checks, that a noisy, tilted scan is read correctly, that unreadable pages never cost marks, and the full mark-query flow. Identity tests cover name matching (including initials and surname-first cards), mismatched or expired cards, someone else's card, older card photos accepted on matching card details, retakes that escalate to an admin after three tries, duplicate faces and PRNs, rate limiting, teacher invites and requests, admin review, CGPA import and suspension. Face calibration tests check that thresholds hit their target error rates and that an unsafe or tiny sample is never used.
 
 ## Tech stack
 
@@ -206,6 +208,10 @@ There are 87 automated tests: 78 for the app, run on both SQLite and PostgreSQL,
 - Departments and multi-campus institutions
 - Student portfolios across semesters
 
+## Team
+
+Academia 360 is built and owned by **Pranav Kalbhor**, **Tejas Gavhane** and **Om Akolkar**. The app's About page has the team and contact details.
+
 ## Getting started
 
 Open the folder in VS Code and run the tasks *Set up everything*, *Train marking model* and *Run the app*. Details are in **[docs/SETUP.md](docs/SETUP.md)** and **[docs/MARKING_MODEL.md](docs/MARKING_MODEL.md)**.
@@ -213,5 +219,5 @@ Open the folder in VS Code and run the tasks *Set up everything*, *Train marking
 ---
 
 <div align="center">
-Built by <a href="https://github.com/pranavv-7124">Pranav</a>
+Built by <a href="https://github.com/pranavv-7124">Pranav Kalbhor</a>, Tejas Gavhane and Om Akolkar
 </div>

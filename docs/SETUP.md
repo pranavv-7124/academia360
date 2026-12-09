@@ -8,6 +8,8 @@ Needs Python 3.11+, Node 20+ and Git. Open the project folder in VS Code, then r
 2. **2. Train marking model**: downloads the datasets and trains the local marking model. See [MARKING_MODEL.md](MARKING_MODEL.md).
 3. **3. Run the app**: backend on port 8000 and frontend on port 5173. Open http://localhost:5173.
 
+**Calibrate face matching** (optional, a few minutes) scores cross-age face pairs from CALFW and AgeDB-30, with one photo of each pair made to look like a printed ID photo, and writes the sign-up face thresholds to `backend/models/face_policy.json` and a report to `ml/reports/faces.md`. It refuses to write thresholds that would let strangers through more than 0.5% of the time.
+
 **Run all tests** runs the backend and model tests. The *Run and Debug* panel has debugger setups for the backend and for training.
 
 ## Run it by hand on Windows (PowerShell)
@@ -49,6 +51,7 @@ python -m app.cli create-admin --email registrar@yourcollege.edu --name "Registr
 Or set `ADMIN_EMAIL`, `ADMIN_PASSWORD` and `INSTITUTION_NAME` in `.env`; the admin is created at startup.
 
 - Students sign up at `/signup` with their ID card and a live photo. Reading the card needs an AI key (`GEMINI_API_KEY`, or `AI_PROVIDER=anthropic` with `ANTHROPIC_API_KEY`). Without one, sign-ups go to the admin's review queue instead of being approved automatically.
+- Students are approved automatically when every check passes. A looser face match (an older card photo) is accepted when the card's ID number, name and college match and the live check passed. Unclear photos get a retake with tips; after three retakes, a matching-face warning against another account, or no camera, the sign-up goes to the admin. Colleges can switch automatic approval off in Settings.
 - Teachers join through an invite link the admin creates, or request access at `/signup/teacher` for the admin to approve.
 - The live camera needs HTTPS (or localhost).
 

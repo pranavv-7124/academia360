@@ -6,6 +6,7 @@
 import * as faceapi from "@vladmandic/face-api";
 
 export const SAME_PERSON = 0.55;     // distance at or below: same person
+export const WITH_EVIDENCE = 0.62;   // up to this: accepted only when the card's ID number, name and college match (older card photos)
 export const CLEAR_MISMATCH = 0.68;  // distance above: clearly a different person
 export const DUPLICATE = 0.42;       // distance at or below: almost certainly one person
 

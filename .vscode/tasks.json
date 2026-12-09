@@ -36,6 +36,20 @@
       "problemMatcher": []
     },
     {
+      "label": "Calibrate face matching",
+      "detail": "Scores cross-age face pairs (CALFW, AgeDB-30) with a simulated ID-card look and sets the sign-up face thresholds",
+      "type": "shell",
+      "command": "${workspaceFolder}/.venv/Scripts/python.exe -m gradesense_ml.faces_calibrate",
+      "options": {
+        "cwd": "${workspaceFolder}/ml",
+        "env": {
+          "USE_HUB_KERNELS": "0",
+          "PYTHONUTF8": "1"
+        }
+      },
+      "problemMatcher": []
+    },
+    {
       "label": "Train marking model + fine-tune handwriting reader (NVIDIA GPU)",
       "type": "shell",
       "command": "powershell -ExecutionPolicy Bypass -File scripts/train.ps1 --htr finetune --epochs 3",

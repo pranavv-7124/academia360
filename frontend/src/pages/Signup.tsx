@@ -111,7 +111,7 @@ function LiveCheck({ shots, setShots, onFallback }: { shots: Shot[]; setShots: (
         {state === "blocked" && !uploadMode && (
           <p className="mb-4 rounded-xl border border-marigold-400/50 bg-marigold-100 px-4 py-3 text-sm text-marigold-700">
             {DEMO ? "The camera isn't available inside this demo window." : "We couldn't open your camera. Allow camera access in your browser and reload, or upload photos instead."}
-            {" "}Uploaded photos skip the live check, so an admin will review your account before you can use it.
+            {" "}Uploaded photos skip the live check, so your college admin will compare them before you can use your account.
           </p>
         )}
         <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-line bg-surface px-6 py-10 text-center hover:border-ink-300">
@@ -198,7 +198,7 @@ export default function SignupPage({ kind: initialKind }: { kind?: Kind }) {
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState(0);
-  const [result, setResult] = useState<{ status: "approved" | "pending" | "failed"; report: Report; message?: string } | null>(null);
+  const [result, setResult] = useState<{ status: "approved" | "pending" | "failed" | "retake"; report: Report; message?: string } | null>(null);
   const [error, setError] = useState("");
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
 
@@ -252,7 +252,7 @@ export default function SignupPage({ kind: initialKind }: { kind?: Kind }) {
     } catch (err) {
       clearInterval(timer);
       const e = err as ApiError;
-      if (e.data?.report) setResult({ status: "failed", report: e.data.report, message: e.message });
+      if (e.data?.report) setResult({ status: e.data.retake ? "retake" : "failed", report: e.data.report, message: e.message });
       else { setError(e.message); setStep(e.status === 409 || e.status === 422 ? 0 : 2); }
     }
     setBusy(false);
@@ -394,28 +394,32 @@ export default function SignupPage({ kind: initialKind }: { kind?: Kind }) {
 
 function ResultView({ result, teacher, onRetry, onContinue }: { result: { status: string; report: Report; message?: string }; teacher: boolean;
   onRetry: (step: number) => void; onContinue: () => void }) {
-  const failed = result.status === "failed";
+  const retake = result.status === "retake";
+  const failed = result.status === "failed" || retake;
   const approved = result.status === "approved";
-  const failedKeys = result.report.checks.filter((c) => c.result === "fail").map((c) => c.key);
+  // what to redo: anything that failed, or that the person can fix themselves
+  const failedKeys = result.report.checks.filter((c) => c.result === "fail" || (c.result === "review" && c.fix === "retake")).map((c) => c.key);
   const backTo = failedKeys.some((k) => ["face", "selfie", "liveness"].includes(k)) && !failedKeys.some((k) => ["card", "card_photo", "institution", "validity", "card_type"].includes(k)) ? 2
     : failedKeys.some((k) => ["id_number", "name"].includes(k)) ? 0 : 1;
   return (
     <div>
-      <div className={cx("flex items-start gap-4 rounded-2xl p-5", approved ? "bg-ontime-soft" : failed ? "bg-missing-soft" : "bg-marigold-100")}>
-        {approved ? <ShieldCheck className="size-8 shrink-0 text-ontime" /> : failed ? <XCircle className="size-8 shrink-0 text-missing" /> : <Clock3 className="size-8 shrink-0 text-marigold-700" />}
+      <div className={cx("flex items-start gap-4 rounded-2xl p-5", approved ? "bg-ontime-soft" : failed && !retake ? "bg-missing-soft" : "bg-marigold-100")}>
+        {approved ? <ShieldCheck className="size-8 shrink-0 text-ontime" /> : retake ? <RefreshCw className="size-8 shrink-0 text-marigold-700" />
+          : failed ? <XCircle className="size-8 shrink-0 text-missing" /> : <Clock3 className="size-8 shrink-0 text-marigold-700" />}
         <div>
-          <p className="text-lg font-semibold">{approved ? "You're verified" : failed ? "We couldn't verify you" : "Sent to your college for review"}</p>
+          <p className="text-lg font-semibold">{approved ? "You're verified" : retake ? "Almost there" : failed ? "We couldn't verify you" : "Sent to your college for review"}</p>
           <p className="mt-0.5 text-sm text-muted">
             {approved ? "Your ID card and face matched. Welcome aboard."
+              : retake ? "A photo wasn't clear enough to be sure. Follow the tips below and retake it; nothing else needs to change."
               : failed ? "No account was created. Fix the items marked below and try again."
               : teacher ? "Teacher accounts are always approved by a college admin. You'll get a notification when it's done."
-              : "Most checks passed, but a person needs to confirm the items below. You can sign in to see progress."}
+              : "Everything we could check passed. One item below needs a person at your college to confirm it. You can sign in to see progress."}
           </p>
         </div>
       </div>
       <div className="mt-5"><ChecksList checks={result.report.checks} /></div>
       <div className="mt-6 flex gap-2">
-        {failed ? <Button className="w-full" onClick={() => onRetry(backTo)} icon={<RefreshCw className="size-4" />}>Fix and try again</Button>
+        {failed ? <Button className="w-full" onClick={() => onRetry(backTo)} icon={<RefreshCw className="size-4" />}>{retake ? "Retake photos" : "Fix and try again"}</Button>
           : <Button className="w-full" size="lg" onClick={onContinue}>{approved ? "Go to my dashboard" : "See my status"}</Button>}
       </div>
     </div>

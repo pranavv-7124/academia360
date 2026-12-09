@@ -16,7 +16,7 @@ import "./index.css";
 import { AuthProvider, useAuth } from "./lib/auth";
 import { ThemeProvider, useTheme } from "./lib/theme";
 import { FirstRunTheme } from "./components/ThemePicker";
-import { AuthPage, PrivacyPage, Landing, VerifyPage } from "./pages/Public";
+import { AuthPage, AboutPage, PrivacyPage, Landing, VerifyPage } from "./pages/Public";
 
 // Route-level code splitting keeps the first load small on slow connections.
 const AssignmentPage = lazy(() => import("./pages/Assignment"));
@@ -98,6 +98,7 @@ function App() {
       <Route path="/login" element={<PublicOnly><AuthPage /></PublicOnly>} />
       <Route path="/register" element={<Navigate to="/signup" replace />} />
       <Route path="/privacy" element={<PrivacyPage />} />
+      <Route path="/about" element={<AboutPage />} />
       <Route path="/signup" element={<Suspense fallback={<PageLoader />}><SignupPage kind="student" /></Suspense>} />
       <Route path="/signup/teacher" element={<Suspense fallback={<PageLoader />}><SignupPage kind="teacher-request" /></Suspense>} />
       <Route path="/join/staff" element={<Suspense fallback={<PageLoader />}><SignupPage kind="teacher-invite" /></Suspense>} />

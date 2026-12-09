@@ -31,14 +31,24 @@ def fakes(monkeypatch):
     def check_faces(report, *, card_image, frames, challenge=True):
         person = frames[0].decode(errors="ignore").split("|")[1]
         card_person = card_image.decode(errors="ignore").split("|")[2] if card_image.count(b"|") >= 2 else person
-        report.face_score = 0.82 if person == card_person else 0.05
+        # card_person "x~old" stands for x's own card with a years-old photo, "x~weak" for a poor match
         if person == card_person:
+            report.face_score, report.face_tier = 0.82, "strong"
             report.add("face", "Face match", identity.PASS, "match")
+        elif card_person == f"{person}~old":
+            report.face_score, report.face_tier = 0.31, "with_evidence"
+            report.add("face", "Face match", identity.REVIEW, "older photo", identity.RETAKE)
+        elif card_person == f"{person}~weak":
+            report.face_score, report.face_tier = 0.22, "weak"
+            report.add("face", "Face match", identity.REVIEW, "Your face only weakly matches the card photo. Retake the selfie.", identity.RETAKE)
         else:
+            report.face_score, report.face_tier = 0.05, "mismatch"
             report.add("face", "Face match", identity.FAIL, "Your face doesn't match the photo on the ID card.")
         report.add("liveness", "Liveness", identity.PASS, "turned")
         return SimpleNamespace(feature=vec(person)), None
 
+    from app.modules import auth as auth_module
+    monkeypatch.setattr(auth_module, "ATTEMPTS_PER_IP_HOUR", 1000)  # every test signs up from the same test-client address
     monkeypatch.setattr(identity, "read_id_card", read)
     monkeypatch.setattr(identity, "check_faces", check_faces)
     monkeypatch.setattr(faces, "crop_jpeg", lambda img, face: b"\xff\xd8fakejpeg")
@@ -183,16 +193,56 @@ def test_second_account_with_same_face_goes_to_review(client, admin):
     assert v["status"] == "rejected" and "already have an account" in v["reason"]
 
 
-def test_partial_name_match_needs_admin_then_approved(client, admin):
+def test_partial_name_match_is_approved_when_id_and_face_match(client, admin):
     card("dev", name="DEVANSH S. MEHTA", id_number="1RV22CS080")
     r = signup(client, key="dev", person="dev", name="Dev Mehta", roll_number="1RV22CS080")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["user"]["status"] == "verified" and body["verification"]["report"]["decision"] == "approved"
+    name = next(c for c in body["verification"]["report"]["checks"] if c["key"] == "name")
+    assert name["result"] == "pass" and "variant" in name["detail"]
+    assert client.get("/api/classes", headers=auth(body["token"])).status_code == 200
+
+
+def test_old_card_photo_is_accepted_when_the_card_details_match(client, admin):
+    card("ravi", name="Ravi Shinde", id_number="1RV22CS101")
+    r = signup(client, key="ravi", person="ravi", card_person="ravi~old", name="Ravi Shinde", roll_number="1RV22CS101")
+    assert r.status_code == 200, r.text
+    rep_ = r.json()["verification"]["report"]
+    face = next(c for c in rep_["checks"] if c["key"] == "face")
+    assert r.json()["user"]["status"] == "verified" and face["result"] == "pass" and "few years old" in face["detail"]
+    assert rep_["face_tier"] == "with_evidence"
+
+
+def test_old_photo_with_an_unreadable_card_asks_for_a_retake(client):
+    card("sana", name="Sana Shaikh", id_number=None)
+    r = signup(client, key="sana", person="sana", card_person="sana~old", name="Sana Shaikh", roll_number="1RV22CS102")
+    assert r.status_code == 422
+    d = r.json()["detail"]
+    assert d["retake"] and d["report"]["decision"] == "retake"
+    fixes = {c["key"]: c["fix"] for c in d["report"]["checks"] if c["result"] == "review"}
+    assert fixes == {"id_number": "retake", "face": "retake"}
+    assert client.post("/api/auth/login", json={"email": "sana@college.edu", "password": "secret-pass-1"}).status_code == 401
+
+
+def test_weak_face_match_retakes_then_goes_to_an_admin(client, admin):
+    card("kiran", name="Kiran Pawar", id_number="1RV22CS103")
+    for _ in range(2):
+        r = signup(client, key="kiran", person="kiran", card_person="kiran~weak", name="Kiran Pawar", roll_number="1RV22CS103")
+        assert r.status_code == 422 and r.json()["detail"]["retake"]
+        assert "Retake" in next(c["detail"] for c in r.json()["detail"]["report"]["checks"] if c["key"] == "face")
+    r = signup(client, key="kiran", person="kiran", card_person="kiran~weak", name="Kiran Pawar", roll_number="1RV22CS103")
     assert r.status_code == 200 and r.json()["user"]["status"] == "pending"
-    tok = r.json()["token"]
-    item = next(q for q in client.get("/api/admin/verifications", headers=auth(admin["token"])).json()
-                if q["user"]["email"] == "dev@college.edu")
-    assert "Name" in item["flags"]
-    client.post(f"/api/admin/verifications/{item['id']}/decision", headers=auth(admin["token"]), json={"approve": True})
-    assert client.get("/api/classes", headers=auth(tok)).status_code == 200
+    face = next(c for c in r.json()["verification"]["report"]["checks"] if c["key"] == "face")
+    assert face["fix"] == "admin" and "three tries" in face["detail"]
+
+
+def test_no_camera_goes_to_an_admin(client, admin):
+    card("lata", name="Lata Joshi", id_number="1RV22CS104")
+    r = signup(client, key="lata", person="lata", name="Lata Joshi", roll_number="1RV22CS104", live="false")
+    assert r.status_code == 200 and r.json()["user"]["status"] == "pending"
+    live = next(c for c in r.json()["verification"]["report"]["checks"] if c["key"] == "liveness")
+    assert live["fix"] == "admin" and "no camera" in live["detail"]
 
 
 def test_teachers_cannot_self_register(client, admin):
@@ -269,7 +319,7 @@ def test_real_face_models_reject_photos_without_faces():
     png = cv2.imencode(".png", img)[1].tobytes()
     r = identity.Report()
     assert REAL_CHECK_FACES(r, card_image=png, frames=[png]) is None
-    assert r.checks[0].key == "card_photo" and r.checks[0].result == "fail"
+    assert r.checks[0].key == "card_photo" and r.checks[0].result == "review" and r.checks[0].fix == "retake"
     with pytest.raises(faces.FaceError):
         faces.one_face(b"not an image", "selfie")
 

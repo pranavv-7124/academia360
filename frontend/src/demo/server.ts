@@ -515,12 +515,29 @@ const normId = (s: any) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "
 const institutionMatches = (printed: any, names: string[]) => { const p = normName(printed).join(" "); if (!p) return false;
   return names.some((n) => { const q = normName(n).join(" "); return q && (p.includes(q) || q.includes(p) || ratio(p, q) >= 0.8); }); };
 
-type Chk = { key: string; label: string; result: "pass" | "review" | "fail"; detail: string };
+// Same decision rules as backend/app/services/identity.py: "review" items are either fixed by the person ("retake")
+// or need a college admin ("admin"); students are approved automatically when everything else passes.
+type Chk = { key: string; label: string; result: "pass" | "review" | "fail"; detail: string; fix: "retake" | "admin" | null };
 class Report {
-  checks: Chk[] = []; extracted: Row = {}; face_score: number | null = null; face_threshold = 0.45; liveness: number | null = null; duplicate_of: string | null = null;
-  add(key: string, label: string, result: Chk["result"], detail: string) { this.checks.push({ key, label, result, detail }); }
+  checks: Chk[] = []; extracted: Row = {}; face_score: number | null = null; face_tier: string | null = null; face_threshold = 0.45; liveness: number | null = null; duplicate_of: string | null = null;
+  add(key: string, label: string, result: Chk["result"], detail: string, fix: Chk["fix"] = null) {
+    this.checks = this.checks.filter((c) => c.key !== key); this.checks.push({ key, label, result, detail, fix: result === "review" ? fix : null }); }
+  get(key: string) { return this.checks.find((c) => c.key === key); }
   get outcome() { const r = new Set(this.checks.map((c) => c.result)); return r.has("fail") ? "fail" : r.has("review") ? "review" : "pass"; }
-  out() { return { outcome: this.outcome, checks: this.checks, extracted: this.extracted, face_score: this.face_score, face_threshold: this.face_threshold, liveness: this.liveness, duplicate_of: this.duplicate_of }; }
+  get decision() {
+    if (this.checks.some((c) => c.result === "fail")) return "rejected";
+    const reviews = this.checks.filter((c) => c.result === "review");
+    return reviews.some((c) => c.fix === "retake") ? "retake" : reviews.length ? "review" : "approved";
+  }
+  finalise() {
+    const ok = (k: string) => this.get(k)?.result === "pass"; const face = this.get("face"), name = this.get("name");
+    if (name?.result === "review" && ok("id_number") && (ok("face") || this.face_tier === "with_evidence"))
+      this.add("name", "Name", "pass", `${name.detail.split("”")[0]}” is a variant of your name, and the ID number and face match.`);
+    if (face?.result === "review" && this.face_tier === "with_evidence" && ["card", "institution", "id_number", "name", "liveness"].every(ok) && !this.duplicate_of)
+      this.add("face", "Face match", "pass", "Your face matches the card photo, allowing for the photo being a few years old. The ID number, name and college on the card also match.");
+  }
+  out() { return { outcome: this.outcome, decision: this.decision, checks: this.checks, extracted: this.extracted, face_score: this.face_score, face_tier: this.face_tier,
+    face_threshold: this.face_threshold, liveness: this.liveness, duplicate_of: this.duplicate_of }; }
 }
 
 const ID_PROMPT = `You are checking a photo for a college identity verification system.
@@ -537,19 +554,19 @@ function checkCard(r: Report, card: Row, role: string, name: string, idNumber: s
   r.extracted = Object.fromEntries(["card_type", "institution", "name", "id_number", "programme", "department", "valid_until", "date_of_birth", "legibility", "notes"].map((k) => [k, card[k] ?? null]));
   if (!card.is_id_card) { r.add("card", "College ID card", "fail", "The photo doesn't look like a college ID card."); return; }
   if (card.legibility === "unreadable") { r.add("card", "College ID card", "fail", "The card is too blurry or dark to read. Retake it flat, in good light."); return; }
-  r.add("card", "College ID card", card.looks_edited ? "review" : "pass", card.looks_edited ? "The card may be edited or photographed from a screen. An admin will check it." : "A college ID card was found.");
+  r.add("card", "College ID card", card.looks_edited ? "review" : "pass", card.looks_edited ? "The card looks like a photo of a screen or a copy. Photograph the physical card itself." : "A college ID card was found.", "retake");
   const wanted = role === "teacher" ? "staff" : "student";
   if (card.card_type && card.card_type !== "unknown" && card.card_type !== wanted) r.add("card_type", "Card type", "fail", `This is a ${card.card_type} card, but you're registering as a ${role}.`);
   if (institutionMatches(card.institution, names)) r.add("institution", "College", "pass", `Card is from ${card.institution}.`);
   else if (card.institution) r.add("institution", "College", "fail", `The card says “${card.institution}”, which isn't ${names[0]}.`);
-  else r.add("institution", "College", "review", "The college name on the card couldn't be read.");
+  else r.add("institution", "College", "review", "The college name on the card couldn't be read. Retake the card photo flat, in good light, without glare.", "retake");
   const printed = normId(card.id_number);
-  if (!printed) r.add("id_number", "ID number", "review", "The ID number on the card couldn't be read.");
+  if (!printed) r.add("id_number", "ID number", "review", "The ID number on the card couldn't be read. Retake the card photo closer, so the number is sharp.", "retake");
   else if (printed === normId(idNumber)) r.add("id_number", "ID number", "pass", `${card.id_number} matches what you entered.`);
   else r.add("id_number", "ID number", "fail", `The card shows ${card.id_number}, but you entered ${idNumber}.`);
   const score = nameSimilarity(name, card.name);
   if (score >= 0.85) r.add("name", "Name", "pass", `“${card.name}” matches.`);
-  else if (score >= 0.6) r.add("name", "Name", "review", `The card says “${card.name}”, which only partly matches “${name}”.`);
+  else if (score >= 0.6) r.add("name", "Name", "review", `The card says “${card.name}”, which only partly matches “${name}”. Enter your name as printed on the card.`, "retake");
   else r.add("name", "Name", "fail", `The card says “${card.name || "nothing readable"}”, which doesn't match “${name}”.`);
   if (card.valid_until && /^\d{4}-\d{2}-\d{2}/.test(String(card.valid_until)) && String(card.valid_until).slice(0, 10) < iso(now()).slice(0, 10))
     r.add("validity", "Card validity", "fail", `This card expired on ${card.valid_until}.`);
@@ -586,10 +603,10 @@ async function verifyAndCreate(c: Ctx, kind: string, role: string, ws: Row, f: R
   const r = new Report();
   // 1. read the card with Claude (the real server uses Gemini or Claude with an API key)
   const sample = await sampler();
-  if (!sample) r.add("card", "College ID card", "review", "The card couldn't be read automatically here. An admin will check it by hand.");
+  if (!sample) r.add("card", "College ID card", "review", "The card reader isn't available here, so your college admin will check it.", "admin");
   else {
     try { checkCard(r, await sample.json(ID_PROMPT, { images: [await shrink(card!, 1400, 0.9)], cache: false }), role, name, roll, institutionNames(ws)); }
-    catch { r.add("card", "College ID card", "review", "The card couldn't be read automatically. An admin will check it by hand."); }
+    catch { r.add("card", "College ID card", "review", "The card reader isn't available right now, so your college admin will check it.", "admin"); }
   }
   // 2. faces
   let face: { descriptor: number[] } | null = null; let photo: Blob | null = null;
@@ -599,42 +616,57 @@ async function verifyAndCreate(c: Ctx, kind: string, role: string, ws: Row, f: R
     r.face_threshold = Math.round((1 - F.SAME_PERSON) * 100) / 100;
     let cardFace;
     try { cardFace = (await F.oneFace(card!, "ID card")).face; }
-    catch (e) { if (e instanceof F.FaceError) r.add("card_photo", "Photo on card", "fail", "No face photo could be found on the ID card."); else throw e; }
+    catch (e) { if (e instanceof F.FaceError) r.add("card_photo", "Photo on card", "review", "No face photo could be found on the ID card. Retake the card photo flat and in good light, with the photo on the card free of glare.", "retake"); else throw e; }
     if (cardFace) {
       const shots = [];
       for (const fr of frames) {
         try { shots.push(await F.oneFace(fr, "camera photo")); }
-        catch (e) { if (e instanceof F.FaceError) { r.add("selfie", "Live photo", "fail", e.message); break; } throw e; }
+        catch (e) { if (e instanceof F.FaceError) { r.add("selfie", "Live photo", "review", e.message, "retake"); break; } throw e; }
       }
       if (shots.length === frames.length) {
         const front = shots[0].face; const d = F.distance(front.descriptor, cardFace.descriptor);
         r.face_score = Math.round((1 - d) * 1000) / 1000;
-        if (d <= F.SAME_PERSON) r.add("face", "Face match", "pass", "Your face matches the photo on the card.");
-        else if (d <= F.CLEAR_MISMATCH) r.add("face", "Face match", "review", "Your face only weakly matches the card photo (old photos often do). An admin will compare them.");
-        else r.add("face", "Face match", "fail", "Your face doesn't match the photo on the ID card.");
+        if (d <= F.SAME_PERSON) { r.face_tier = "strong"; r.add("face", "Face match", "pass", "Your face matches the photo on the card."); }
+        else if (d <= F.WITH_EVIDENCE) { r.face_tier = "with_evidence"; r.add("face", "Face match", "review", "Your face matches the card photo less closely, as older ID photos often do. Retake the selfie facing the camera in good light, without glasses or a mask.", "retake"); }
+        else if (d <= F.CLEAR_MISMATCH) { r.face_tier = "weak"; r.add("face", "Face match", "review", "Your face only weakly matches the card photo. Retake the selfie facing the camera in good, even light, without glasses, a cap or a mask, and make sure the card photo is sharp.", "retake"); }
+        else { r.face_tier = "mismatch"; r.add("face", "Face match", "fail", "Your face doesn't match the photo on the ID card."); }
         if (live && shots.length >= 2) {
           const same = Math.max(...shots.slice(1).map((s) => F.distance(front.descriptor, s.face.descriptor)));
           const turn = Math.max(...shots.slice(1).map((s) => Math.abs(s.face.yaw - front.yaw))); r.liveness = Math.round(turn * 1000) / 1000;
-          if (same > F.SAME_PERSON) r.add("liveness", "Liveness", "fail", "The camera photos show different people.");
+          if (same > F.WITH_EVIDENCE) r.add("liveness", "Liveness", "fail", "The camera photos show different people.");
           else if (turn >= 0.12) r.add("liveness", "Liveness", "pass", "You followed the head-turn prompt.");
-          else r.add("liveness", "Liveness", "review", "We couldn't see you turn your head. An admin will check the photos.");
-        } else r.add("liveness", "Liveness", "review", live ? "Only one camera photo was taken. An admin will check it." : "Photos were uploaded instead of taken live. An admin will check them.");
+          else r.add("liveness", "Liveness", "review", "We couldn't see you turn your head. Try again and turn when asked.", "retake");
+        } else if (live) r.add("liveness", "Liveness", "review", "Only one camera photo was taken. Try again and follow the head-turn prompt.", "retake");
+        else r.add("liveness", "Liveness", "review", "Photos were uploaded instead of taken live (no camera), so your college admin will compare them.", "admin");
         face = front; photo = await F.cropJpeg(shots[0].canvas, front);
         // 3. one account per person
         let best: Row | null = null, bestD = 9;
         for (const u of T("users")) if (u.workspace_id === ws.id && Array.isArray(u.face_embedding) && u.face_embedding.length === front.descriptor.length) {
           const dd = F.distance(front.descriptor, u.face_embedding); if (dd < bestD) { bestD = dd; best = u; } }
-        if (best && bestD <= F.DUPLICATE) { r.duplicate_of = best.id; r.add("duplicate", "One account per person", "review", "This face is very similar to an existing account. An admin will check it isn't a second account."); }
+        if (best && bestD <= F.DUPLICATE) { r.duplicate_of = best.id; r.add("duplicate", "One account per person", "review", "This face is very similar to an existing account. Your college admin will check it isn't a second account.", "admin"); }
         else r.add("duplicate", "One account per person", "pass", "No other account has this face.");
       }
     }
   } catch (e) {
     console.warn("face check unavailable", e);
-    r.add("face", "Face match", "review", "Face matching couldn't run in this browser. An admin will compare the photos.");
+    r.add("face", "Face match", "review", "Face matching couldn't run in this browser, so your college admin will compare the photos.", "admin");
   }
 
-  if (r.outcome === "fail") { attempt("failed", r.checks.filter((x) => x.result === "fail").map((x) => x.detail).join("; ")); err(422, "We couldn't verify your identity.", { message: "We couldn't verify your identity.", report: r.out() }); }
-  const auto = r.outcome === "pass" && ((kind === "student_signup" && ws.auto_approve) || kind === "teacher_invite");
+  r.finalise();
+  let decision = r.decision;
+  if (decision === "retake") {  // after two retakes in a day, a person decides instead of locking a real student out
+    const earlier = T("verification_attempts").filter((a) => a.workspace_id === ws.id && String(a.roll_number || "").toUpperCase() === roll && a.outcome === "retake" && +D(a.created_at) >= +now() - 86400_000).length;
+    if (earlier >= 2 && r.checks.filter((c) => c.result === "review").every((c) => ["face", "card_photo"].includes(c.key))) {
+      for (const c of r.checks) if (c.result === "review") { c.fix = "admin"; c.detail = "Your face couldn't be matched to the card photo automatically after three tries, so your college admin will compare them."; }
+      decision = r.decision;
+    }
+  }
+  if (decision === "rejected" || decision === "retake") {
+    attempt(decision === "rejected" ? "failed" : "retake", r.checks.filter((x) => x.result !== "pass").map((x) => x.detail).join("; "));
+    const message = decision === "rejected" ? "We couldn't verify your identity." : "Almost there. Fix the items below and try again.";
+    err(422, message, { message, retake: decision === "retake", report: r.out() });
+  }
+  const auto = decision === "approved" && ((kind === "student_signup" && ws.auto_approve) || kind === "teacher_invite");
   const u: Row = { id: uid(), email, name, password_hash: sha256(String(form.get("password"))), role, roll_number: roll, workspace_id: ws.id, is_active: true, notify_email: true,
     status: auto ? "verified" : "pending", status_reason: null, verified_at: auto ? iso(now()) : null, ...f.fields, cgpa: null, cgpa_updated_at: null,
     photo_path: null, face_embedding: face ? face.descriptor.map((x) => Math.round(x * 1e5) / 1e5) : null, created_at: iso(now()) };
@@ -650,8 +682,8 @@ async function verifyAndCreate(c: Ctx, kind: string, role: string, ws: Row, f: R
   } else req.files = { deleted_at: iso(now()) };
   T("verification_requests").push(req);
   if (invite) invite.used_at = iso(now());
-  attempt(auto ? "verified" : "pending", r.outcome);
-  audit(auto ? "user.verified" : "user.verification_requested", "user", u.id, u.id, { role, kind, outcome: r.outcome, face_score: r.face_score }, ws.id);
+  attempt(auto ? "verified" : "pending", decision);
+  audit(auto ? "user.verified" : "user.verification_requested", "user", u.id, u.id, { role, kind, outcome: r.outcome, decision, face_score: r.face_score, face_tier: r.face_tier }, ws.id);
   if (!auto) notify(T("users").filter((a) => a.workspace_id === ws.id && a.role === "admin").map((a) => a.id), "verification",
     `${role === "teacher" ? "Teacher access request" : "Student verification"}: ${name}`, "Needs review before the account can be used.", "/admin/verifications");
   if (auto) attachInvites(u);

@@ -6,6 +6,18 @@ Uses two small ONNX models from the OpenCV model zoo, run through OpenCV itself:
   same person give vectors pointing the same way (cosine similarity near 1).
 
 Models are downloaded once into backend/models/ (see `ensure_models`).
+
+ID card photos are small, printed, faded and often years old, so the card face gets
+extra care (see `card_template`): it is cut out of the card at full resolution,
+enlarged, cleaned up (contrast evened out, slight sharpening), read both as it is and
+mirrored, and the readings are averaged. The selfie side averages every camera frame
+that faces the camera. Averaging several readings of each face makes the comparison
+steadier, which matters most when age has already moved the two faces apart.
+
+The cut-offs live in backend/models/face_policy.json, written by
+`ml/gradesense_ml/faces_calibrate.py` from cross-age face pairs (AgeDB-30 and CALFW,
+with the older photo degraded to look like an ID card print). Without that file the
+defaults below are used.
 """
 from __future__ import annotations
 
@@ -22,12 +34,32 @@ MODELS = {
     "recognizer": ("face_recognition_sface_2021dec.onnx", ZOO + "face_recognition_sface/face_recognition_sface_2021dec.onnx"),
 }
 
-# OpenCV's published operating point for SFace (cosine): 0.363 separates same/different people.
+# Defaults, replaced by backend/models/face_policy.json after calibration.
+# OpenCV's published operating point for SFace (cosine) is 0.363 for same-age photos.
 SAME_PERSON = 0.363
+# Between this and SAME_PERSON a match is accepted only when the card's ID number, name and college also match
+# and the live check passed: ageing lowers similarity, and those facts make a stranger's card useless.
+WITH_EVIDENCE = 0.28
 # Above this two accounts almost certainly belong to one person.
 DUPLICATE = 0.50
 # Below this the selfie clearly does not match the ID photo.
-CLEAR_MISMATCH = 0.25
+CLEAR_MISMATCH = 0.20
+POLICY_FILE = MODEL_DIR / "face_policy.json"
+
+
+def thresholds() -> dict:
+    """The cut-offs in use: calibrated ones if face_policy.json exists, otherwise the defaults."""
+    import json
+    t = {"accept": SAME_PERSON, "accept_with_evidence": WITH_EVIDENCE, "reject": CLEAR_MISMATCH, "duplicate": DUPLICATE,
+         "source": "defaults"}
+    try:
+        if POLICY_FILE.exists():
+            d = json.loads(POLICY_FILE.read_text())
+            t.update({k: float(d[k]) for k in ("accept", "accept_with_evidence", "reject", "duplicate") if k in d})
+            t["source"] = d.get("source", "calibrated")
+    except (ValueError, KeyError, OSError):
+        pass
+    return t
 
 
 class FaceError(Exception):
@@ -114,9 +146,7 @@ def faces_in(img: np.ndarray) -> list[Face]:
         _, found = det.detect(img)
         out = []
         for row in (found if found is not None else []):
-            aligned = rec.alignCrop(img, row)
-            feat = rec.feature(aligned).flatten().astype(np.float32)
-            feat /= np.linalg.norm(feat) or 1.0
+            feat = _feature(rec, rec.alignCrop(img, row))
             x, y, bw, bh = (int(v) for v in row[:4])
             out.append(Face((x, y, bw, bh), float(row[14]), row[4:14].reshape(5, 2).astype(np.float32), feat))
     return sorted(out, key=lambda f: f.box[2] * f.box[3], reverse=True)
@@ -132,6 +162,82 @@ def one_face(data: bytes, what: str) -> tuple[Face, np.ndarray]:
         if second > 0.25:
             raise FaceError(f"More than one face is visible in the {what}. Make sure only you are in frame.")
     return found[0], img
+
+
+def _feature(rec, aligned) -> np.ndarray:
+    """Feature of an aligned face, averaged with its mirror image (a cheap, standard way to steady the reading)."""
+    import cv2
+    a = rec.feature(aligned).flatten().astype(np.float32)
+    b = rec.feature(cv2.flip(aligned, 1)).flatten().astype(np.float32)
+    f = a / (np.linalg.norm(a) or 1.0) + b / (np.linalg.norm(b) or 1.0)
+    return f / (np.linalg.norm(f) or 1.0)
+
+
+def enhance(img: np.ndarray) -> np.ndarray:
+    """Even out contrast and sharpen slightly: helps faded, printed or low-light photos."""
+    import cv2
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+    lab[:, :, 0] = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 4)).apply(lab[:, :, 0])
+    out = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+    blur = cv2.GaussianBlur(out, (0, 0), 1.2)
+    return cv2.addWeighted(out, 1.4, blur, -0.4, 0)
+
+
+def template(features: list[np.ndarray]) -> np.ndarray:
+    f = np.mean(np.stack(features), axis=0)
+    return f / (np.linalg.norm(f) or 1.0)
+
+
+def aligned_template(aligned: np.ndarray) -> np.ndarray:
+    """Template from an already aligned 112x112 face: as read, and cleaned up. Used by calibration."""
+    m = _load()
+    with _lock:
+        return template([_feature(m["rec"], aligned), _feature(m["rec"], enhance(aligned))])
+
+
+def card_template(data: bytes) -> tuple[np.ndarray, Face]:
+    """The card holder's face as a steady template: cut out at full resolution, enlarged, read plain and cleaned up."""
+    m = _load()
+    cv2 = m["cv2"]
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        raise FaceError("That file isn't a readable image. Use a JPG or PNG photo.")
+    small = decode(data)
+    found = faces_in(small)
+    if not found:
+        found = faces_in(enhance(small))
+    if not found:
+        raise FaceError("No face found in the ID card.")
+    face = found[0]
+    # Map the box back to the full-resolution card and cut out the photo with some margin.
+    k = img.shape[1] / small.shape[1]
+    x, y, w, h = (v * k for v in face.box)
+    cx, cy, side = x + w / 2, y + h / 2, max(w, h) * 2.0
+    H, W = img.shape[:2]
+    x0, y0, x1, y1 = int(max(0, cx - side / 2)), int(max(0, cy - side / 2)), int(min(W, cx + side / 2)), int(min(H, cy + side / 2))
+    crop = img[y0:y1, x0:x1]
+    if crop.size == 0:
+        return face.feature, face
+    target = 360  # card photos are tiny: enlarge so the detector and the aligner have pixels to work with
+    if max(crop.shape[:2]) < target:
+        s = target / max(crop.shape[:2])
+        crop = cv2.resize(crop, None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC)
+    feats = [face.feature]
+    with _lock:
+        det, rec = m["det"], m["rec"]
+        for variant in (crop, enhance(crop)):
+            det.setInputSize((variant.shape[1], variant.shape[0]))
+            _, rows = det.detect(variant)
+            if rows is not None and len(rows):
+                row = max(rows, key=lambda r: r[2] * r[3])
+                feats.append(_feature(rec, rec.alignCrop(variant, row)))
+    return template(feats), face
+
+
+def selfie_template(found: list[Face], max_yaw: float = 0.25) -> np.ndarray:
+    """Average the camera frames that face the camera (turned-head frames are for the live check, not matching)."""
+    front = [f.feature for f in found if abs(f.yaw) <= max_yaw] or [found[0].feature]
+    return template(front)
 
 
 def similarity(a, b) -> float:

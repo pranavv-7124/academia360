@@ -7,8 +7,9 @@ import { relative } from "../lib/format";
 import { Logo } from "./Layout";
 import { Button, cx, Spinner } from "./ui";
 
-export type Check = { key: string; label: string; result: "pass" | "review" | "fail"; detail: string };
-export type Report = { outcome: "pass" | "review" | "fail"; checks: Check[]; extracted?: Record<string, any>; face_score?: number | null; duplicate_of?: string | null };
+export type Check = { key: string; label: string; result: "pass" | "review" | "fail"; detail: string; fix?: "retake" | "admin" | null };
+export type Report = { outcome: "pass" | "review" | "fail"; decision?: "approved" | "retake" | "rejected" | "review"; checks: Check[];
+  extracted?: Record<string, any>; face_score?: number | null; face_tier?: string | null; duplicate_of?: string | null };
 
 const ICON = {
   pass: <CheckCircle2 className="size-[18px] text-ontime" aria-label="Passed" />,

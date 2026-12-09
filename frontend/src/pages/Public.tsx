@@ -1,7 +1,7 @@
 import { m as motion } from "framer-motion";
 import { FileCheck2, GraduationCap, IdCard, ScanFace, School, ShieldCheck, Upload, Users } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Logo } from "../components/Layout";
 import { ThemeButton } from "../components/ThemePicker";
@@ -9,6 +9,7 @@ import { Button, Field, Input, Panel, cx } from "../components/ui";
 import { api, DEMO } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { fmtExact } from "../lib/format";
+import { CONTACT_EMAIL, REPO_URL, TEAM, teamLine } from "../lib/site";
 
 /** Mini live demo of the penalty rule, used on the landing page. */
 function PenaltyDemo() {
@@ -64,7 +65,7 @@ export function Landing() {
             <Link to="/signup"><Button size="lg" icon={<GraduationCap className="size-4" />}>I'm a student</Button></Link>
             <Link to="/signup/teacher"><Button size="lg" variant="secondary" icon={<School className="size-4" />}>I teach here</Button></Link>
           </div>
-          <p className="mt-4 text-sm text-muted">Accounts are verified with a college ID card and a live photo. Teachers are approved by the college.</p>
+          <p className="mt-4 text-sm text-muted">Students are verified automatically with a college ID card and a live photo. Teachers are approved by the college.</p>
         </div>
         <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.1 }}>
           <PenaltyDemo />
@@ -88,10 +89,7 @@ export function Landing() {
           ))}
         </div>
       </section>
-      <footer className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 border-t border-line px-6 py-8 text-sm text-muted">
-        <span>Academia 360</span>
-        <nav className="flex gap-5"><Link to="/privacy" className="hover:text-slate-ink">Privacy and data</Link><Link to="/verify" className="hover:text-slate-ink">Check a receipt</Link></nav>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }
@@ -101,6 +99,7 @@ const PRIVACY: [string, string[]][] = [
     "Account details: your name, college email, PRN or employee ID, programme, year and division.",
     "Identity check: a photo of your college ID card and two camera photos, taken once at sign-up.",
     "From the identity check we keep a face template (a list of numbers, not a photo) and a small profile photo, so one person can't hold two accounts.",
+    "The identity check is decided automatically: if your card's details match what you entered and your face matches the card photo, you're in straight away. Older card photos are allowed for: a looser face match is accepted when the ID number, name and college on the card also match and the live check passed. If a photo isn't clear you're asked to retake it, and after three tries, or if your face looks like another account's, a college admin compares the photos instead.",
     "Coursework: files you submit, their fingerprints and receipts, grades, feedback, requests and comments.",
     "Focus sessions you choose to log, and notifications sent to you.",
   ]],
@@ -121,6 +120,94 @@ const PRIVACY: [string, string[]][] = [
   ]],
 ];
 
+/** Footer for public pages: who built it, how to reach them, and the policy links. */
+export function SiteFooter() {
+  const year = new Date().getFullYear();
+  return (
+    <footer className="border-t border-line">
+      <div className="mx-auto grid max-w-6xl gap-8 px-6 py-10 text-sm sm:grid-cols-[1.4fr_1fr_1fr]">
+        <div>
+          <Logo />
+          <p className="mt-3 max-w-xs leading-relaxed text-muted">Fair deadlines, verified identities and AI marking that a teacher always signs off.</p>
+          <p className="mt-4 text-muted">Built by {teamLine()}.</p>
+        </div>
+        <nav aria-label="Academia 360" className="flex flex-col gap-2.5">
+          <p className="font-semibold">Academia 360</p>
+          <Link to="/about" className="text-muted hover:text-slate-ink">About us</Link>
+          <Link to="/about#contact" className="text-muted hover:text-slate-ink">Contact</Link>
+          <a href={REPO_URL} target="_blank" rel="noreferrer" className="text-muted hover:text-slate-ink">Source code</a>
+        </nav>
+        <nav aria-label="Trust" className="flex flex-col gap-2.5">
+          <p className="font-semibold">Trust</p>
+          <Link to="/privacy" className="text-muted hover:text-slate-ink">Privacy and data</Link>
+          <Link to="/verify" className="text-muted hover:text-slate-ink">Check a receipt</Link>
+        </nav>
+      </div>
+      <div className="mx-auto flex max-w-6xl flex-wrap justify-between gap-2 border-t border-line px-6 py-5 text-[13px] text-muted">
+        <span>© {year} Academia 360. Owned and run by {teamLine()}.</span>
+        {CONTACT_EMAIL && <a href={`mailto:${CONTACT_EMAIL}`} className="hover:text-slate-ink">{CONTACT_EMAIL}</a>}
+      </div>
+    </footer>
+  );
+}
+
+function initials(name: string) {
+  return name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+}
+
+export function AboutPage() {
+  const { hash } = useLocation();
+  useEffect(() => { if (hash) document.getElementById(hash.slice(1))?.scrollIntoView(); }, [hash]);
+  return (
+    <div className="min-h-screen bg-paper">
+      <header className="flex items-center justify-between px-5 py-4 sm:px-8"><Link to="/"><Logo /></Link><ThemeButton /></header>
+      <main className="mx-auto max-w-3xl px-5 pb-16 pt-6">
+        <h1 className="text-3xl font-bold tracking-tight">About us</h1>
+        <p className="mt-4 text-[17px] leading-relaxed">
+          Academia 360 started as a question students ask every semester: why does one late upload cost marks with no explanation,
+          and why does nobody trust the timestamp? We're building an assignment platform where deadlines are applied the same way
+          for everyone, every submission gets a receipt, identities are verified so marks go to the right person, and AI helps
+          teachers mark without ever having the last word.
+        </p>
+        <p className="mt-4 leading-relaxed text-muted">We are students ourselves, building this for our own college first and for any college that wants it next.</p>
+
+        <section className="mt-12" aria-labelledby="team">
+          <h2 id="team" className="text-lg font-semibold">The team</h2>
+          <p className="mt-1 text-sm text-muted">Academia 360 is owned and run by its founders.</p>
+          <ul className="mt-5 grid gap-4 sm:grid-cols-3">
+            {TEAM.map((t) => (
+              <li key={t.name} className="rounded-2xl border border-line bg-surface p-5">
+                <span className="flex size-12 items-center justify-center rounded-full bg-ink-600 text-base font-semibold text-white">{initials(t.name)}</span>
+                <p className="mt-4 font-semibold">{t.name}</p>
+                <p className="text-sm text-muted">{t.role}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section id="contact" className="mt-12 scroll-mt-6" aria-labelledby="contact-h">
+          <h2 id="contact-h" className="text-lg font-semibold">Contact</h2>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <div className="rounded-2xl border border-line bg-surface p-5">
+              <p className="font-medium">Colleges and partnerships</p>
+              <p className="mt-1 text-sm text-muted">Want Academia 360 for your college, or to try it with one class first?</p>
+              {CONTACT_EMAIL
+                ? <a href={`mailto:${CONTACT_EMAIL}?subject=Academia%20360%20for%20our%20college`} className="mt-3 inline-block font-medium text-ink-600 hover:underline">{CONTACT_EMAIL}</a>
+                : <a href={`${REPO_URL}/issues/new`} target="_blank" rel="noreferrer" className="mt-3 inline-block font-medium text-ink-600 hover:underline">Write to us on GitHub</a>}
+            </div>
+            <div className="rounded-2xl border border-line bg-surface p-5">
+              <p className="font-medium">Students and teachers</p>
+              <p className="mt-1 text-sm text-muted">Questions about your account, marks or identity check go to your college admin first. They can see your records; we can't.</p>
+              <Link to="/privacy" className="mt-3 inline-block font-medium text-ink-600 hover:underline">How we handle your data</Link>
+            </div>
+          </div>
+        </section>
+      </main>
+      <SiteFooter />
+    </div>
+  );
+}
+
 export function PrivacyPage() {
   return (
     <div className="min-h-screen bg-paper">
@@ -135,6 +222,7 @@ export function PrivacyPage() {
           </section>
         ))}
       </main>
+      <SiteFooter />
     </div>
   );
 }
