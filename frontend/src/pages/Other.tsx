@@ -138,6 +138,7 @@ function ResolveModal({ item, onClose }: { item: any; onClose: () => void }) {
 }
 
 export function AuditPage() {
+  const { user } = useAuth();
   const q = useQuery({ queryKey: ["audit-all"], queryFn: () => api("/api/audit?limit=300") });
   const v = useQuery({ queryKey: ["audit-verify"], queryFn: () => api("/api/audit/verify") });
   if (q.isLoading) return <PageLoader />;
@@ -146,7 +147,7 @@ export function AuditPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Trust ledger</h1>
-        <p className="mt-1 max-w-2xl text-sm text-muted">Every submission, grade, override, extension and policy change in your classes, in order. Each entry includes the fingerprint of the one before it, so a quiet edit to any past entry breaks the chain.</p>
+        <p className="mt-1 max-w-2xl text-sm text-muted">Every submission, grade, override, extension and policy change {user?.role === "admin" ? "at your college" : "in your classes"}, in order. Each entry includes the fingerprint of the one before it, so a quiet edit to any past entry breaks the chain.</p>
       </div>
       {v.data && (
         <div className={cx("flex items-center gap-3 rounded-xl px-4 py-3.5", v.data.valid ? "bg-ontime-soft" : "bg-missing-soft")}>

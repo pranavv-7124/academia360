@@ -180,7 +180,7 @@ function Workspace({ d }: { d: any }) {
                   ? <Button size="sm" variant="secondary" loading={suggest.isPending} onClick={() => suggest.mutate()}>{ai ? "Mark again" : "Mark with AI"}</Button>
                   : <span className="text-xs text-muted">Not set up here</span>}
               </div>
-              {!d.ai_configured && <p className="mt-2 text-xs text-muted">{DEMO ? "AI marking runs when this demo is opened inside Claude, using your own Claude account." : "Add GEMINI_API_KEY (or ANTHROPIC_API_KEY) to the backend settings. Marks are always saved as drafts for you to review."}</p>}
+              {!d.ai_configured && <p className="mt-2 text-xs text-muted">{DEMO ? "AI marking runs when this demo is opened inside Claude, using your own Claude account." : "Train the local marking model (in VS Code: Run Task > 2. Train marking model), or add GEMINI_API_KEY or ANTHROPIC_API_KEY to the backend settings. Marks are always saved as drafts for you to review."}</p>}
               {suggest.isPending && <p className="mt-3 text-xs text-muted">Reading the submission and marking it against the rubric. Scanned and handwritten pages take longer.</p>}
               {ai && (
                 <div className="mt-3 space-y-2">
@@ -286,7 +286,7 @@ function Workspace({ d }: { d: any }) {
 
           <PrivateComments assignmentId={a.id} studentId={d.student.id} studentName={d.student.name} />
 
-          <div className="sticky bottom-3 z-10 flex gap-2 rounded-xl border border-line bg-surface/95 p-2 shadow-lg backdrop-blur">
+          <div className="sticky bottom-[calc(max(env(safe-area-inset-bottom),12px)+80px)] z-10 flex gap-2 rounded-xl border border-line bg-surface/95 p-2 shadow-lg backdrop-blur">
             <Button variant="secondary" className="flex-1" disabled={!complete || overLimit || (override && !overrideReason.trim())} loading={save.isPending && !save.variables?.release} onClick={() => save.mutate({ release: false, next: true })}>
               Save{d.next_student ? " and next" : ""}
             </Button>

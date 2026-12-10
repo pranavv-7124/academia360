@@ -1,3 +1,4 @@
+import { useAuth } from "../lib/auth";
 import { Check, Palette } from "lucide-react";
 import { useEffect, useState } from "react";
 import { THEMES, useTheme, type ThemeId } from "../lib/theme";
@@ -71,7 +72,9 @@ export function ThemeButton() {
 }
 
 export function FirstRunTheme() {
+  // Only once someone is signed in: on the landing, sign-in and sign-up pages it would cover the form they came for.
   const { chosen } = useTheme();
-  const [open, setOpen] = useState(!chosen);
-  return <ThemeDialog open={open} first onClose={() => setOpen(false)} />;
+  const { user } = useAuth();
+  const [dismissed, setDismissed] = useState(false);
+  return <ThemeDialog open={!!user && !chosen && !dismissed} first onClose={() => setDismissed(true)} />;
 }

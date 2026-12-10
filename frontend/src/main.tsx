@@ -81,7 +81,13 @@ function PublicOnly({ children }: { children: ReactNode }) {
 
 function ThemedToaster() {
   const { isDark } = useTheme();
-  return <Toaster position="bottom-right" theme={isDark ? "dark" : "light"} toastOptions={{ style: { fontFamily: "inherit", borderRadius: 12 } }} />;
+  return <Toaster position="bottom-right" offset={{ bottom: 96 }} mobileOffset={{ bottom: 96 }} theme={isDark ? "dark" : "light"} toastOptions={{ style: { fontFamily: "inherit", borderRadius: 12 } }} />;
+}
+
+/** Pages for some roles only: anyone else is sent home rather than shown a page they can't use. */
+function Only({ roles, children }: { roles: string[]; children: ReactNode }) {
+  const { user } = useAuth();
+  return user && roles.includes(user.role) ? <>{children}</> : <Navigate to="/" replace />;
 }
 
 function VerifyRoute() {
@@ -108,10 +114,10 @@ function App() {
         <Route path="todo" element={<TodoPage />} />
         <Route path="calendar" element={<CalendarPage />} />
         <Route path="focus" element={<FocusPage />} />
-        <Route path="admin/verifications" element={<AdminVerifications />} />
-        <Route path="admin/people" element={<AdminPeople />} />
-        <Route path="admin/invites" element={<AdminInvites />} />
-        <Route path="admin/college" element={<AdminCollege />} />
+        <Route path="admin/verifications" element={<Only roles={["admin"]}><AdminVerifications /></Only>} />
+        <Route path="admin/people" element={<Only roles={["admin"]}><AdminPeople /></Only>} />
+        <Route path="admin/invites" element={<Only roles={["admin"]}><AdminInvites /></Only>} />
+        <Route path="admin/college" element={<Only roles={["admin"]}><AdminCollege /></Only>} />
         <Route path="classes" element={<Classes />} />
         <Route path="classes/:classId" element={<ClassDetail />} />
         <Route path="classes/:classId/assignments/new" element={<AssignmentForm />} />
@@ -119,7 +125,7 @@ function App() {
         <Route path="assignments/:assignmentId/edit" element={<AssignmentForm />} />
         <Route path="assignments/:assignmentId/grade/:studentId" element={<Grading />} />
         <Route path="requests" element={<Requests />} />
-        <Route path="audit" element={<AuditPage />} />
+        <Route path="audit" element={<Only roles={["admin", "teacher"]}><AuditPage /></Only>} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="verify/:receiptId?" element={<VerifyRoute />} />
         <Route path="*" element={<div className="py-20 text-center"><p className="text-lg font-semibold">Page not found</p><a href="/" className="text-sm text-ink-600 hover:underline">Go home</a></div>} />

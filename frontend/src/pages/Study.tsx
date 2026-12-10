@@ -235,7 +235,7 @@ export function FocusPage() {
               <span className="mt-1 text-xs text-muted">{f.running ? "Phone face down. You've got this." : f.remaining === f.total ? "Ready when you are" : "Paused"}</span>
             </Ring>
           </div>
-          <div className="mt-6 flex justify-center gap-2">
+          <div className="mt-6 flex flex-wrap justify-center gap-2">
             {f.running ? <Button size="lg" variant="secondary" icon={<Pause className="size-4" />} onClick={f.pause}>Pause</Button>
               : <Button size="lg" icon={<Play className="size-4" />} onClick={f.start}>{f.remaining === f.total ? (f.phase === "focus" ? "Start focus" : "Start break") : "Resume"}</Button>}
             <Button size="lg" variant="ghost" icon={<RotateCcw className="size-4" />} onClick={f.reset} aria-label="Reset timer">Reset</Button>

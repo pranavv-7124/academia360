@@ -1760,7 +1760,13 @@ on("GET", "/api/dashboard", (_, c) => {
   return out;
 });
 on("GET", "/api/audit", (_, c) => {
-  const u = c.u(); const staff = T("class_members").filter((m) => m.user_id === u.id && m.role !== "student").map((m) => m.class_id); if (!staff.length) err(403, "Staff only");
+  const u = c.u();
+  if (u.role === "admin") {  // a college admin sees the whole college's ledger
+    const eid = c.query.get("entity_id"); const limit = Math.min(num(c.query.get("limit"), 100), 500);
+    return [...T("audit_log")].filter((e) => (!e.workspace_id || e.workspace_id === u.workspace_id) && (!eid || e.entity_id === eid)).sort((a, b) => b.seq - a.seq).slice(0, limit)
+      .map((e) => ({ seq: e.seq, at: e.at, action: e.action, entity: e.entity, entity_id: e.entity_id, actor: get("users", e.actor_id)?.name ?? "system", data: e.data, hash: e.hash }));
+  }
+  const staff = T("class_members").filter((m) => m.user_id === u.id && m.role !== "student").map((m) => m.class_id); if (!staff.length) err(403, "Staff only");
   const aids = T("assignments").filter((a) => staff.includes(a.class_id)).map((a) => a.id); const sids = T("submissions").filter((s) => aids.includes(s.assignment_id)).map((s) => s.id);
   const scope = new Set([...staff, ...aids, ...sids]); const eid = c.query.get("entity_id"); const limit = Math.min(num(c.query.get("limit"), 100), 500);
   if (eid && !scope.has(eid)) err(404, "Not found");

@@ -138,6 +138,14 @@ def ask(body: AskIn, user: User = Depends(current_user), db: Session = Depends(g
 
 @router.get("/audit")
 def audit_log(entity_id: str | None = None, limit: int = 100, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role == "admin":  # a college admin sees their whole college's ledger
+        q = select(AuditEntry).where(AuditEntry.workspace_id == user.workspace_id)
+        if entity_id:
+            q = q.where(AuditEntry.entity_id == entity_id)
+        rows = list(db.execute(q.order_by(AuditEntry.seq.desc()).limit(min(limit, 500))).scalars())
+        actors = {u.id: u.name for u in db.execute(select(User).where(User.id.in_({e.actor_id for e in rows if e.actor_id}))).scalars()}
+        return [{"seq": e.seq, "at": e.at, "action": e.action, "entity": e.entity, "entity_id": e.entity_id,
+                 "actor": actors.get(e.actor_id, "system"), "data": e.data, "hash": e.hash} for e in rows]
     staff_classes = [m.class_id for m in db.execute(select(ClassMember).where(ClassMember.user_id == user.id, ClassMember.role.in_(["teacher", "ta"]))).scalars()]
     if not staff_classes:
         raise HTTPException(403, "Staff only")

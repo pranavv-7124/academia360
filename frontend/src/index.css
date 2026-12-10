@@ -98,3 +98,9 @@ body { @apply bg-paper text-slate-ink font-sans; }
 
 /* thin scrollbars */
 * { scrollbar-width: thin; scrollbar-color: #c9ceda transparent; }
+
+/* Grid cells may shrink below their content's width, so a long name or a row of tabs
+   wraps or scrolls inside its cell instead of pushing the page wider than a phone screen. */
+@layer base {
+  .grid > * { min-width: 0; }
+}

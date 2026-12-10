@@ -287,3 +287,12 @@ def test_risk_reasons_never_say_on_track():
     from decimal import Decimal
     res = risk_for([(A("x"), R(Decimal("9"))), (A("y"), R(Decimal("8")))], datetime(2026, 2, 1, tzinfo=timezone.utc))
     assert res["reasons"] and res["level"] != "low"
+
+
+def test_admin_sees_their_college_ledger_and_students_do_not(client, world):
+    admin = register({"name": "Ledger Admin", "email": "ledger.admin@college.edu", "password": "admin-pass-1", "role": "admin"}).json()
+    r = client.get("/api/audit?limit=50", headers=auth(admin["token"]))
+    assert r.status_code == 200, r.text
+    log = r.json()
+    assert log and any(e["action"].startswith("assignment.") or e["action"].startswith("grade.") for e in log)
+    assert client.get("/api/audit", headers=auth(world["s1"]["token"])).status_code == 403
