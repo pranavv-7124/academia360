@@ -1,5 +1,5 @@
 import { m as motion } from "framer-motion";
-import { FileCheck2, GraduationCap, IdCard, ScanFace, School, ShieldCheck, Upload, Users } from "lucide-react";
+import { FileCheck2, GraduationCap, IdCard, Mail, ScanFace, School, ShieldCheck, Upload, Users } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -151,6 +151,13 @@ export function SiteFooter() {
   );
 }
 
+const GithubMark = () => (
+  <svg viewBox="0 0 16 16" className="size-4 shrink-0" fill="currentColor" aria-hidden><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.67.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z" /></svg>
+);
+const LinkedinMark = () => (
+  <svg viewBox="0 0 16 16" className="size-4 shrink-0" fill="currentColor" aria-hidden><path d="M0 1.15C0 .51.53 0 1.18 0h13.64C15.47 0 16 .51 16 1.15v13.7c0 .64-.53 1.15-1.18 1.15H1.18C.53 16 0 15.49 0 14.85V1.15Zm4.94 12.24V6.17H2.54v7.22h2.4ZM3.74 5.18c.84 0 1.36-.55 1.36-1.25-.02-.71-.52-1.25-1.34-1.25-.82 0-1.36.54-1.36 1.25 0 .7.52 1.25 1.33 1.25h.01Zm4.91 8.21V9.36c0-.22.02-.43.08-.58.17-.43.57-.88 1.23-.88.87 0 1.22.66 1.22 1.64v3.85h2.4V9.25c0-2.22-1.18-3.25-2.76-3.25-1.27 0-1.84.7-2.16 1.19v.02h-.02l.02-.02V6.17h-2.4c.03.68 0 7.22 0 7.22h2.4Z" /></svg>
+);
+
 function initials(name: string) {
   return name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
 }
@@ -180,6 +187,11 @@ export function AboutPage() {
                 <span className="flex size-12 items-center justify-center rounded-full bg-ink-600 text-base font-semibold text-white">{initials(t.name)}</span>
                 <p className="mt-4 font-semibold">{t.name}</p>
                 <p className="text-sm text-muted">{t.role}</p>
+                <div className="mt-4 flex flex-col gap-1.5 text-sm">
+                  <a href={`mailto:${t.email}`} className="inline-flex items-center gap-2 break-all text-ink-600 hover:underline"><Mail className="size-4 shrink-0" aria-hidden />{t.email}</a>
+                  <a href={t.github} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-ink-600 hover:underline"><GithubMark />GitHub</a>
+                  <a href={t.linkedin} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-ink-600 hover:underline"><LinkedinMark />LinkedIn</a>
+                </div>
               </li>
             ))}
           </ul>

@@ -1,12 +1,17 @@
 /** Who runs Academia 360, and how to reach them. Edit here; the footer and About page read from this file. */
-export const TEAM: { name: string; role: string }[] = [
-  { name: "Pranav Kalbhor", role: "Co-founder" },
-  { name: "Tejas Gavhane", role: "Co-founder" },
-  { name: "Om Akolkar", role: "Co-founder" },
+export type Member = { name: string; role: string; email: string; github: string; linkedin: string };
+
+export const TEAM: Member[] = [
+  { name: "Pranav Kalbhor", role: "Co-founder", email: "pranavkalbhor07@gmail.com",
+    github: "https://github.com/pranavv-7124", linkedin: "https://www.linkedin.com/in/pranavkalbhor-7124-" },
+  { name: "Tejas Gavhane", role: "Co-founder", email: "tgavhane340@gmail.com",
+    github: "https://github.com/tjsss10", linkedin: "https://www.linkedin.com/in/tejas-gavhane-b25455324/" },
+  { name: "Om Akolkar", role: "Co-founder", email: "omakolkar04@gmail.com",
+    github: "https://github.com/omakolkar4", linkedin: "https://www.linkedin.com/in/om-akolkar07/" },
 ];
 
-/** Shown on the About page and in the footer when set (VITE_CONTACT_EMAIL at build time, or edit here). */
-export const CONTACT_EMAIL: string = import.meta.env.VITE_CONTACT_EMAIL || "";
+/** The main contact address, shown in the footer and on the About page (VITE_CONTACT_EMAIL at build time overrides it). */
+export const CONTACT_EMAIL: string = import.meta.env.VITE_CONTACT_EMAIL || TEAM[0].email;
 
 export const REPO_URL = "https://github.com/pranavv-7124/academia360";
 

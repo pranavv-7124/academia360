@@ -218,7 +218,15 @@ There are 96 automated tests: 82 for the app, run on both SQLite and PostgreSQL,
 
 ## Team
 
-Academia 360 is built and owned by **Pranav Kalbhor**, **Tejas Gavhane** and **Om Akolkar**. The app's About page has the team and contact details.
+Academia 360 is built and owned by its three co-founders.
+
+| | Email | GitHub | LinkedIn |
+|---|---|---|---|
+| **Pranav Kalbhor** | [pranavkalbhor07@gmail.com](mailto:pranavkalbhor07@gmail.com) | [pranavv-7124](https://github.com/pranavv-7124) | [pranavkalbhor-7124-](https://www.linkedin.com/in/pranavkalbhor-7124-) |
+| **Tejas Gavhane** | [tgavhane340@gmail.com](mailto:tgavhane340@gmail.com) | [tjsss10](https://github.com/tjsss10) | [tejas-gavhane](https://www.linkedin.com/in/tejas-gavhane-b25455324/) |
+| **Om Akolkar** | [omakolkar04@gmail.com](mailto:omakolkar04@gmail.com) | [omakolkar4](https://github.com/omakolkar4) | [om-akolkar07](https://www.linkedin.com/in/om-akolkar07/) |
+
+For a college that wants Academia 360, write to [pranavkalbhor07@gmail.com](mailto:pranavkalbhor07@gmail.com).
 
 ## Getting started
 
@@ -227,5 +235,5 @@ Open the folder in VS Code and run the tasks *Set up everything*, *Train marking
 ---
 
 <div align="center">
-Built by <a href="https://github.com/pranavv-7124">Pranav Kalbhor</a>, Tejas Gavhane and Om Akolkar
+Built by <a href="https://github.com/pranavv-7124">Pranav Kalbhor</a>, <a href="https://github.com/tjsss10">Tejas Gavhane</a> and <a href="https://github.com/omakolkar4">Om Akolkar</a>
 </div>
