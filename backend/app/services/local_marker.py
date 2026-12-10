@@ -63,7 +63,29 @@ def grader():
 
 
 def available() -> bool:
-    return grader() is not None
+    """Whether a trained model is there to use. Cheap: it never loads the model, so pages can ask freely."""
+    s = get_settings()
+    return bool(s.local_model_enabled and (_folder() / "meta.json").exists() and not _cache["error"])
+
+
+def warm() -> None:
+    """Load the model once, at startup and on the main thread.
+
+    Loading PyTorch and the transformer from a request's worker thread can hang on Windows,
+    and would make the first teacher who opens a page wait for it; so it happens here instead.
+    """
+    if not (get_settings().local_model_enabled and (_folder() / "meta.json").exists()):
+        return
+    import logging
+    import time
+    log = logging.getLogger("academia360")
+    t0 = time.perf_counter()
+    log.info("Loading the local marking model...")
+    g = grader()
+    if g is None:
+        log.warning("Local marking model not loaded: %s", _cache["error"])
+    else:
+        log.info("Local marking model ready in %.1fs", time.perf_counter() - t0)
 
 
 def read_submission(data: bytes | None, filename: str, extracted_text: str) -> tuple[str, float, str]:
@@ -92,7 +114,8 @@ def mark(title: str, description: str, criteria: list[dict], text: str, data: by
          style: str = "moderate") -> dict:
     g = grader()
     if g is None:
-        raise RuntimeError("The local marking model isn't trained yet.")
+        raise RuntimeError(f"The local marking model couldn't be loaded: {_cache['error']}" if _cache["error"]
+                           else "The local marking model isn't trained yet.")
     body, confidence, legibility = read_submission(data, filename, text)
     if len(body.split()) < 5:
         raise ValueError("Nothing readable could be found in this submission.")

@@ -27,6 +27,8 @@ async def lifespan(_: FastAPI):
             ensure_admin(db, email=settings.admin_email, password=settings.admin_password,
                          name=settings.admin_name, institution_name=settings.institution_name)
             db.commit()
+    from app.services import local_marker
+    local_marker.warm()
     yield
 
 
