@@ -4,10 +4,10 @@
 
 # Academia 360
 
-**Every submission proven. Every deduction explained.**
+**Every piece of work leaves a trail.**
 
-An assignment platform for colleges that settles the two arguments every teacher knows,
-*"I did submit it on time"* and *"why did I lose these marks?"*, and only lets verified students and staff in.
+Not another class feed. Academia 360 records the life of every assignment, from the moment it's set to the final mark,
+so the two arguments every teacher knows, *"I did submit it on time"* and *"why did I lose these marks?"*, are settled by the record. Only verified students and staff get in.
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
@@ -17,9 +17,9 @@ An assignment platform for colleges that settles the two arguments every teacher
 ![OpenCV](https://img.shields.io/badge/OpenCV-5C3EE8?logo=opencv&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-66_passing-2ea44f)
+![Tests](https://img.shields.io/badge/tests-101_passing-2ea44f)
 
-<img src="docs/screenshots/landing.png" alt="Academia 360 landing page" width="900" />
+<img src="docs/screenshots/landing.png" alt="Landing page: the headline Every piece of work leaves a trail, beside one assignment's trail from set to answered query" width="900" />
 
 </div>
 
@@ -36,6 +36,44 @@ Most college assignments still run on email, Google Forms and WhatsApp groups. T
 - Anyone with a class code can join, and anyone can claim to be a teacher.
 
 Academia 360 replaces that with one system where every account belongs to a verified person, the timing of every upload is provable, the penalty rules are applied the same way for everyone, and every change leaves a trace.
+
+## Not a class feed
+
+Classroom tools are built around a stream of posts. Academia 360 is built around the **trail**: each assignment is a line of stations (set, handed in, deadline, marked, queried, answered) that fills in as it happens. Solid where it's done, dotted where it's still ahead. The same record is shown three ways, depending on who opens it.
+
+| | A class feed | Academia 360 |
+|---|---|---|
+| Proof of hand-in | "Turned in" tick | Signed receipt with the file's fingerprint and server time |
+| Late penalty | Typed by hand | Worked out by a rule, with the arithmetic in words |
+| Who gets in | Anyone with the class code | Verified ID card and live face check |
+| Changed marks | Silent | Every change in a tamper-evident ledger |
+| Arguing a mark | Private comment | A query tied to one criterion, answered on the record |
+
+### 🗓️ Students: your week
+Home is the next fourteen days on one line. Every deadline is a station, coloured by where it stands: due, handed in, marked, inside the grace period, or overdue. Anything older that's still not handed in is pinned to the start of the line so it can't scroll out of sight. Below it, a countdown to the next station and a stack of stamped receipts for what's already in.
+
+<img src="docs/screenshots/student-week.png" alt="Student home, Your week: a fourteen-day line of deadlines, a countdown to the next one, and stamped hand-in receipts" width="900" />
+
+Open any assignment and its trail reads top to bottom: when it was set, each version handed in with its receipt code, the deadline (or the extended one), the mark, and any query with its answer.
+
+<img src="docs/screenshots/assignment-trail.png" alt="One assignment's trail for a student: set, handed in with receipt, deadline, marked, queried and answered" width="900" />
+
+### 🗂️ Teachers: your desk
+Home is a desk with piles of work, one per assignment, each showing how much is in, marked and released. A summary sentence says what's waiting, *Start marking* opens the next paper, and new hand-ins arrive in a feed as they happen.
+
+<img src="docs/screenshots/teacher-desk.png" alt="Teacher home, Your desk: piles of papers per assignment with in, marked and released counts" width="900" />
+
+### 🚪 Admins: the gate
+The college admin's home shows the last thirty days at the gate: how many people tried to sign up, how many were let in automatically, how many retook a photo, how many were sent to the admin, and how many were turned away, with who's waiting and why.
+
+<img src="docs/screenshots/admin-gate.png" alt="Admin home, The gate: thirty days of sign-ups flowing from attempts to let in, retakes, sent to the admin and blocked" width="900" />
+
+### 📚 Courses as lines, syllabus as a trail
+Each course is a single line with a station per assignment, filled in as you hand them in. Inside a course, the syllabus runs as a numbered trail of units, each with its assignments and study material.
+
+<img src="docs/screenshots/courses.png" alt="Courses page: each course drawn as a line with a station per assignment" width="900" />
+
+<img src="docs/screenshots/syllabus.png" alt="Course syllabus as a numbered trail of units with assignments and materials" width="900" />
 
 ## Highlights
 
@@ -65,27 +103,25 @@ Everyone else gets a retake with tips rather than a refusal.
 
 <img src="docs/screenshots/admin-verification.png" alt="Admin review showing the ID card, camera photos, entered vs printed details and a possible duplicate account warning" width="900" />
 
-### 👤 Your profile, front and centre
-The left rail shows each person's verified photo and college record: PRN, programme, year, semester, division and **CGPA**. CGPA comes from the college's records (admins import it as a CSV), so students can't edit it. Navigation sits in a dock at the bottom of the screen, and on phones the profile opens as a sheet.
+### 🪪 A verified ID card, one tap away
+The chip in the top corner opens each person's verified ID card: photo, PRN, programme, year, division, focus streak and **CGPA**. CGPA comes from the college's records (admins import it as a CSV), so students can't edit it. On phones, navigation moves to a dock at the bottom of the screen.
 
-<img src="docs/screenshots/student-dashboard.png" alt="Student home with the profile rail, CGPA gauge and bottom navigation dock" width="900" />
-
-<img src="docs/screenshots/mobile.png" alt="Phone layout with the profile sheet open" width="600" />
+<img src="docs/screenshots/mobile.png" alt="Phone layout: your week, an assignment trail, and the verified ID card opened from the top corner" width="900" />
 
 ### 🧾 Signed submission receipts
-Every upload gets a receipt ID, a SHA-256 fingerprint of the file and the server's own timestamp, all signed with an HMAC. Students can download the receipt as a PDF, and anyone can check it on a public verification page, including whether a file matches the one that was submitted.
+Every upload gets a receipt ID, a SHA-256 fingerprint of the file and the server's own timestamp, all signed with an HMAC, and is stamped *Received* on the student's home. Students can download the receipt as a PDF, and anyone can check it on a public verification page, including whether a file matches the one that was submitted.
 
 ### ⚖️ FairDeadline: late penalties as code
 Teachers set the policy once: grace period, rate per day or hour, percentage or marks, working days only, holidays, a cap, a minimum score and a hard cutoff. A pure, deterministic engine applies it the same way to every student and writes out the arithmetic in plain words, such as *"29 hours late, partial days count as full days: 2 days × 1 mark = 2. 17 awarded becomes 15."* Extensions and exemptions recalculate everything automatically.
 
-<img src="docs/screenshots/assignment.png" alt="Assignment overview with on-time, late and missing counts" width="900" />
+<img src="docs/screenshots/assignment.png" alt="Teacher's view of an assignment: the class trail (set, handed in, closed, marked, released) above the list of students" width="900" />
 
 ### ✨ GradeSense: AI-assisted marking
 GradeSense reads typed text, PDFs and Word files, and renders scanned or handwritten pages as images so they can be read too. It scores each rubric criterion, quotes the lines from the student's work that justify the score, lists what's missing and drafts feedback. It also reports legibility and confidence. Quotes are checked against the submission so nothing is invented.
 
 Marks are always saved as **drafts**. A teacher reviews them and releases them, and students are told when AI assisted. With **Grade all with AI**, a whole class can be marked in one pass.
 
-<img src="docs/screenshots/ai-marking.png" alt="GradeSense rubric scores with evidence quotes beside the student's submission" width="900" />
+<img src="docs/screenshots/ai-marking.png" alt="GradeSense rubric scores with evidence quotes beside the student's submission, flagging rough guesses for the teacher to check" width="900" />
 
 ### 🧠 A marking model you train yourself, moderate by design
 Besides cloud AI (Gemini or Anthropic models), Academia 360 has its own marking model, trained on your machine from public datasets of about 24,000 answers graded by human examiners. It reads every kind of submission: typed PDFs, Word files, scanned pages and phone photos (cleaned up, straightened and read with OCR) and handwriting (read line by line with a handwriting transformer).
@@ -131,8 +167,6 @@ Each class has submission-rate, punctuality and grading-backlog numbers, and a c
 
 <img src="docs/screenshots/focus.png" alt="Focus timer running with weekly study minutes and streak, in the Lo-fi night theme" width="900" />
 
-<img src="docs/screenshots/classwork.png" alt="Classwork grouped by unit with assignments and study materials" width="900" />
-
 ### 📒 Notes exchange, checked before it's shared
 Students upload their notes (PDF, Word, slides, photos of handwritten pages) for classmates to revise from. Every upload goes through two checks before anyone else sees it:
 
@@ -148,14 +182,12 @@ Once published, classmates can search by topic, download, mark notes as *Helpful
 ### 📣 Class notices with read receipts
 Quick notices, like a class group but official: *practical today, bring your laptops*, *test on Friday*, *lecture cancelled*, *room changed*. Teachers start from one-tap templates, set the priority and how long it stays up, and send it to the whole class. Students see it at the top of their home screen and tap **Got it**; the teacher sees **Seen by 8 of 12** and exactly who hasn't seen it yet.
 
-<img src="docs/screenshots/notices-home.png" alt="Student home with urgent and important notices from two classes" width="900" />
-
 <img src="docs/screenshots/notices-teacher.png" alt="Notice composer with templates, and a sent notice showing how many students have seen it" width="900" />
 
 ### 🎨 Four study-space themes
 **Notebook** (ruled paper and ballpoint blue), **Library** (warm reading room), **Chalkboard** (classroom green with chalk colours) and **Lo-fi night** (late-night desk lamp). Users choose on their first visit, with a live preview, and can switch any time.
 
-<img src="docs/screenshots/themes.png" alt="Theme picker with the four themes" width="900" />
+<img src="docs/screenshots/themes.png" alt="Your week in each of the four themes: Notebook, Library, Chalkboard and Lo-fi night" width="900" />
 
 ## Everything else it does
 
@@ -198,7 +230,7 @@ flowchart LR
 
 ## Quality
 
-There are 96 automated tests: 82 for the app, run on both SQLite and PostgreSQL, and 14 for the marking and face-matching models. The FairDeadline engine is covered by unit tests plus 600 randomized property checks: results are deterministic, penalties never go negative or exceed the cap, final marks never drop below the floor, and submitting later never costs less. Other tests cover the complete API workflow, permissions, file validation, receipt verification and tamper detection on the audit log. Study tests check that private comments stay private, To-do buckets, the calendar feed (including turning an old address off), focus streaks and the personal data export. Marking tests check that model answers stay hidden from students, that moderate marking rounds up and takes the higher of two disagreeing checks, that a noisy, tilted scan is read correctly, that unreadable pages never cost marks, and the full mark-query flow. Identity tests cover name matching (including initials and surname-first cards), mismatched or expired cards, someone else's card, older card photos accepted on matching card details, retakes that escalate to an admin after three tries, duplicate faces and PRNs, rate limiting, teacher invites and requests, admin review, CGPA import and suspension. Face calibration tests check that thresholds hit their target error rates and that an unsafe or tiny sample is never used.
+There are 101 automated tests: 87 for the app, run on both SQLite and PostgreSQL, and 14 for the marking and face-matching models. The FairDeadline engine is covered by unit tests plus 600 randomized property checks: results are deterministic, penalties never go negative or exceed the cap, final marks never drop below the floor, and submitting later never costs less. Other tests cover the complete API workflow, permissions, file validation, receipt verification and tamper detection on the audit log. Study tests check that private comments stay private, To-do buckets, the calendar feed (including turning an old address off), focus streaks and the personal data export. Marking tests check that model answers stay hidden from students, that moderate marking rounds up and takes the higher of two disagreeing checks, that a noisy, tilted scan is read correctly, that unreadable pages never cost marks, the full mark-query flow, and that criteria with little or no description, or answers written in code, are marked against the brief and flagged as a rough guide rather than marked down. Identity tests cover name matching (including initials and surname-first cards), mismatched or expired cards, someone else's card, older card photos accepted on matching card details, retakes that escalate to an admin after three tries, duplicate faces and PRNs, rate limiting, teacher invites and requests, admin review, CGPA import and suspension. Face calibration tests check that thresholds hit their target error rates and that an unsafe or tiny sample is never used.
 
 ## Tech stack
 
@@ -218,13 +250,15 @@ There are 96 automated tests: 82 for the app, run on both SQLite and PostgreSQL,
 
 ## Team
 
-Academia 360 is built and owned by its three co-founders.
+Academia 360 is built and owned by its three co-founders, with guidance from their project guide.
 
 | | Email | GitHub | LinkedIn |
 |---|---|---|---|
 | **Pranav Kalbhor** | [pranavkalbhor07@gmail.com](mailto:pranavkalbhor07@gmail.com) | [pranavv-7124](https://github.com/pranavv-7124) | [pranavkalbhor-7124-](https://www.linkedin.com/in/pranavkalbhor-7124-) |
 | **Tejas Gavhane** | [tgavhane340@gmail.com](mailto:tgavhane340@gmail.com) | [tjsss10](https://github.com/tjsss10) | [tejas-gavhane](https://www.linkedin.com/in/tejas-gavhane-b25455324/) |
 | **Om Akolkar** | [omakolkar04@gmail.com](mailto:omakolkar04@gmail.com) | [omakolkar4](https://github.com/omakolkar4) | [om-akolkar07](https://www.linkedin.com/in/om-akolkar07/) |
+
+**Project guide:** Chhaya Mhaske guides the project's direction and reviews each milestone with the team.
 
 For a college that wants Academia 360, write to [pranavkalbhor07@gmail.com](mailto:pranavkalbhor07@gmail.com).
 

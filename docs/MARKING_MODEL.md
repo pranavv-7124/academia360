@@ -27,6 +27,7 @@ A model that is right on average still under-marks some students. So the suggest
 4. **Marking style per assignment.** Teachers pick *Lenient*, *Moderate* (default) or *Strict*. Each one has a limit on how often the model may mark an answer more than a quarter of the marks below the human mark: 3%, 6% and 12%. The training run tunes each style to stay within its limit while keeping as close as possible to human marks.
 5. **Rounding.** Lenient and moderate round up to the next half mark.
 6. **Second opinion.** With an AI key as well, both mark the work. Where they disagree by more than a quarter of a criterion, the teacher is told, and in moderate and lenient marking the higher mark is suggested.
+7. **Rough criteria.** A criterion with fewer than four words of description and no model answer gives the model nothing to compare against, and an answer written mostly in code says what it does in code rather than in the rubric's words. In both cases the work is compared with the assignment brief instead, the key-idea check is skipped so nothing is marked down for not repeating a label, the strict calibration is used, and the criterion is flagged to the teacher as a rough guide.
 
 Nothing is final until the teacher saves and releases it. Students can then raise a **mark query** on specific criteria; the teacher sees the query, their own marks, the AI's first marking, an optional AI re-check that takes the student's argument into account, and the work itself, all on one screen.
 

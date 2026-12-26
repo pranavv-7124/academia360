@@ -30,7 +30,7 @@ from .scorers import ClassicScorer
 
 OFF_TOPIC_RAW = 0.35  # below this raw score, an answer with none of the key ideas is treated as not addressing the criterion
 SENT = re.compile(r"(?<=[.!?])\s+|\n+")
-THIN_WORDS = 6  # a criterion described in fewer content words than this gives the model nothing to compare against
+THIN_WORDS = 4  # a criterion described in fewer content words than this gives the model nothing to compare against
 CODE_HINTS = re.compile(r"\b(select|from|where|join|group by|insert|update|def|return|class|import|public|void|int|for|while|if)\b|[{};=]|\(\)", re.I)
 
 
@@ -110,7 +110,8 @@ class LocalGrader:
             # With no description or model answer, the criterion's name ("Query quality") is a label, not ideas to look for:
             # compare against the brief instead and skip the key-idea check, rather than mark down an answer for not
             # repeating the label. Code is read the same way: it says what it does in code, not in the rubric's words.
-            thin = len(F.tokens(given)) < THIN_WORDS
+            words = len(F.tokens(given))
+            thin = words < THIN_WORDS
             rough = thin or code
             reference = f"{c['title']}. {given}".strip() if not thin else f"{c['title']}. {description or title}".strip()
             if not chunks:
@@ -148,7 +149,8 @@ class LocalGrader:
             if off_topic:
                 reasoning = "The answer doesn't seem to address this criterion: none of its key ideas appear. Please check before saving."
             elif rough:
-                why = ("This criterion has no description or model answer" if thin else "This answer is mostly code")
+                why = ("This answer is mostly code" if code else "This criterion has no description or model answer" if words == 0
+                       else "This criterion has only a few words of description")
                 reasoning = (f"{why}, so it was compared with the assignment brief and the mark is a rough guide. Please check it"
                              + ("; adding a one-line description or a model answer makes future suggestions sharper." if thin else "."))
             else:
