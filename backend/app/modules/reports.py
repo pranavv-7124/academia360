@@ -12,6 +12,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from sqlalchemy.orm import Session
 
+from app.services import blobs
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.security import current_user, require_class_staff
@@ -143,7 +144,7 @@ def bulk_zip(assignment_id: str, user: User = Depends(current_user), db: Session
             if not s:
                 continue
             p = Path(s.stored_path).resolve()
-            if not str(p).startswith(str(root)) or not p.exists():
+            if not str(p).startswith(str(root)) or not blobs.exists(p):
                 continue
             label = safe_name(f"{r.student.roll_number or ''} {r.student.name}".strip())
             zf.write(p, f"{label}/v{s.version}_{s.filename}")

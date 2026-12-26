@@ -6,7 +6,6 @@ check; teachers join only through an admin's invite or a request that an admin a
 from __future__ import annotations
 
 from datetime import timedelta
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
@@ -14,6 +13,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.services import blobs
 from app.core import clock
 from app.core.db import get_db
 from app.core.security import create_token, current_user, hash_password, verify_password
@@ -330,7 +330,7 @@ def change_password(body: PasswordIn, user: User = Depends(current_user), db: Se
 @router.get("/api/users/{user_id}/photo")
 def photo(user_id: str, viewer: User = Depends(current_user), db: Session = Depends(get_db)):
     target = db.get(User, user_id)
-    if not target or not target.photo_path or not Path(target.photo_path).exists():
+    if not target or not blobs.exists(target.photo_path):
         raise HTTPException(404, "No photo")
     allowed = viewer.id == target.id or (viewer.role == "admin" and viewer.workspace_id == target.workspace_id)
     if not allowed and viewer.status == "verified":

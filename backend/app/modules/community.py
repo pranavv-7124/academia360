@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -10,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.services import blobs
 from app.core import clock
 from app.core.config import get_settings
 from app.core.db import get_db
@@ -101,7 +101,7 @@ async def share_note(class_id: str, title: str = Form(..., min_length=3, max_len
         folder.mkdir(parents=True, exist_ok=True)
         fid = uid()
         path = folder / f"{fid}.{info.ext}"
-        path.write_bytes(data)
+        blobs.put(path, data)
         stored.append({"id": fid, "name": safe_name(name), "size": info.size, "content_type": info.content_type,
                        "path": str(path), "sha256": info.sha256})
     note.files = stored
@@ -118,7 +118,7 @@ async def share_note(class_id: str, title: str = Form(..., min_length=3, max_len
             note.status, note.decided_at = "rejected", clock.now()
             note.decision_reason = "Blocked by the automatic content check: " + " ".join(result.reasons)
             for f in stored:  # don't keep blocked files
-                Path(f["path"]).unlink(missing_ok=True)
+                blobs.remove(f["path"])
             notify(db, _staff_ids(db, class_id), "note.blocked", f"Blocked upload from {user.name} in {cls.name}",
                    "; ".join(result.reasons)[:140], f"/classes/{class_id}?tab=notes")
         else:
@@ -147,7 +147,7 @@ def _note(db: Session, note_id: str, user: User) -> tuple[Note, bool]:
 def note_file(note_id: str, file_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     n, staff = _note(db, note_id, user)
     f = next((f for f in n.files or [] if f["id"] == file_id), None)
-    if not f or not Path(f["path"]).exists():
+    if not f or not blobs.exists(f["path"]):
         raise HTTPException(404, "File not found")
     if n.status == "published" and n.uploader_id != user.id and not staff:
         n.downloads += 1
@@ -231,7 +231,7 @@ def delete_note(note_id: str, user: User = Depends(current_user), db: Session = 
     if not staff and n.uploader_id != user.id:
         raise HTTPException(403, "You can only delete your own notes")
     for f in n.files or []:
-        Path(f["path"]).unlink(missing_ok=True)
+        blobs.remove(f["path"])
     audit.record(db, action="note.deleted", entity="note", entity_id=n.id, actor_id=user.id, data={"title": n.title})
     db.delete(n)
     db.commit()

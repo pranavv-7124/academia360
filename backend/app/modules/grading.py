@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.services import blobs
 from app.core import clock
 from app.core.db import get_db
 from app.core.security import class_role, current_user, require_class_member, require_class_staff
@@ -183,9 +184,7 @@ def ai_suggest(assignment_id: str, student_id: str, user: User = Depends(current
     if not r.submission:
         raise HTTPException(422, "There is no submission to analyse")
     criteria = gradesense.criteria_for(a)
-    from pathlib import Path
-    path = Path(r.submission.stored_path)
-    data = path.read_bytes() if path.exists() else None
+    data = blobs.read(r.submission.stored_path)
     try:
         suggestion = gradesense.suggest(a.title, a.description, criteria, r.submission.extracted_text or "",
                                         data, r.submission.content_type, style=a.marking_style or "moderate",
@@ -305,12 +304,10 @@ def recheck_appeal(appeal_id: str, user: User = Depends(current_user), db: Sessi
     r = assess(db, a, student)
     if not r.submission:
         raise HTTPException(422, "There is no submission to re-check")
-    from pathlib import Path
-    path = Path(r.submission.stored_path)
     titles = [c.title for c in a.criteria if c.id in (p.criteria or [])]
     try:
         out = gradesense.suggest(a.title, a.description, gradesense.criteria_for(a), r.submission.extracted_text or "",
-                                 path.read_bytes() if path.exists() else None, r.submission.content_type,
+                                 blobs.read(r.submission.stored_path), r.submission.content_type,
                                  style=a.marking_style or "moderate", filename=r.submission.filename,
                                  query={"message": p.message, "criteria_titles": titles})
     except gradesense.AIUnavailable as exc:

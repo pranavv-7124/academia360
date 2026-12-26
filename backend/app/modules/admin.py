@@ -5,7 +5,6 @@ import csv
 import io
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -13,6 +12,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.services import blobs
 from app.core import clock
 from app.core.db import get_db
 from app.core.security import require_admin
@@ -108,7 +108,7 @@ def verification_file(req_id: str, name: str, admin: User = Depends(require_admi
     path = files.get("id_card") if name == "id_card" else None
     if name.startswith("camera_") and name[7:].isdigit() and int(name[7:]) < len(files.get("frames", [])):
         path = files["frames"][int(name[7:])]
-    if not path or not Path(path).exists():
+    if not blobs.exists(path):
         raise HTTPException(404, "File not available (it may have been deleted after review)")
     return FileResponse(path, headers={"Cache-Control": "private, no-store"})
 

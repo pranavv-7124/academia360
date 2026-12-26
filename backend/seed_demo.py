@@ -48,7 +48,7 @@ ROLL = P["roll"].format
 STAFF = P["staff"].format
 
 random.seed(7)
-PW = "demo1234"
+PW = os.environ.get("DEMO_PASSWORD") or "demo1234"  # set DEMO_PASSWORD on any server other people can reach
 NOW = datetime.now(timezone.utc).replace(second=0, microsecond=0)
 
 STUDENTS = [("Arjun Rao", "arjun"), ("Diya Shah", "diya"), ("Kabir Jain", "kabir"), ("Ananya Iyer", "ananya"),
@@ -145,7 +145,7 @@ def main():
             return r.json()
 
         if c.post("/api/auth/login", json={"email": "meera@demo.edu", "password": PW}).status_code == 200:
-            print("Demo data already present. Delete academia360.db and storage/ to re-seed.")
+            print("Demo data already present. To re-seed, start from an empty database and storage folder.")
             return
 
         clock.freeze(NOW - timedelta(days=40))
@@ -355,7 +355,7 @@ def main():
         seed_community(c, T, studs, dbms, os_)
         seed_verification_queue(studs)
         clock.freeze(None)
-        print("Seeded. Admin: admin@demo.edu · Teacher: meera@demo.edu · Student: arjun@demo.edu (password demo1234)")
+        print("Seeded. Admin: admin@demo.edu · Teacher: meera@demo.edu · Student: arjun@demo.edu (password: DEMO_PASSWORD if set, otherwise demo1234)")
 
 
 def seed_study(c, T, studs, dbms, os_, a3, a4, b2):

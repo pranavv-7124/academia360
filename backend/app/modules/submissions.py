@@ -1,11 +1,11 @@
 import hashlib
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.services import blobs
 from app.core import clock
 from app.core.config import get_settings
 from app.core.db import get_db
@@ -88,7 +88,7 @@ async def submit(assignment_id: str, request: Request, file: UploadFile = File(.
     folder.mkdir(parents=True, exist_ok=True)
     name = safe_name(file.filename or f"submission.{info.ext}")
     path = folder / f"v{version}_{info.sha256[:12]}_{name}"
-    path.write_bytes(data)
+    blobs.put(path, data)
 
     receipt_id = new_receipt_id()
     sig = signature_for(receipt_id, info.sha256, received_at.isoformat(), user.id, a.id, version)
@@ -146,8 +146,8 @@ def _authorised_submission(db: Session, submission_id: str, user: User) -> tuple
 @router.get("/submissions/{submission_id}/download")
 def download(submission_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     s, a = _authorised_submission(db, submission_id, user)
-    path = Path(s.stored_path)
-    if not path.exists():
+    path = blobs.local(s.stored_path)
+    if path is None:
         raise HTTPException(410, "The stored file is missing. Contact support.")
     if hashlib.sha256(path.read_bytes()).hexdigest() != s.sha256:
         audit.record(db, action="integrity.mismatch", entity="submission", entity_id=s.id, data={"path": str(path)})

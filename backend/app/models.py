@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import (JSON, Boolean, Date, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint)
+from sqlalchemy import (JSON, Boolean, Date, ForeignKey, Integer, LargeBinary, Numeric, String, Text, UniqueConstraint)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core import clock
@@ -403,3 +403,12 @@ class AlertRead(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     read_at: Mapped[datetime] = mapped_column(UTCDateTime)
     __table_args__ = (UniqueConstraint("alert_id", "user_id"),)
+
+
+class StoredFile(TimestampMixin, Base):
+    """A copy of an uploaded file, kept in the database when MIRROR_FILES_TO_DB is on, for hosts whose disk is wiped
+    on restart. The file on disk is still what the app serves; this copy is only used to put it back."""
+    __tablename__ = "stored_files"
+    key: Mapped[str] = mapped_column(String(500), primary_key=True)
+    size: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary)

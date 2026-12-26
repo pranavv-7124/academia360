@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -21,6 +22,9 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     default_timezone: str = "Asia/Kolkata"
     max_upload_mb: int = 100
+    # Keep a copy of every uploaded file in the database, and put files back from it if the disk was wiped.
+    # For hosts with no lasting disk (free cloud containers); leave off on a normal server.
+    mirror_files_to_db: bool = False
     ai_provider: str = "gemini"  # gemini | anthropic | local (only the trained local model)
     # The marking model trained in ml/ (VS Code task "Train marking model"). Used on its own when no AI key is set,
     # and as a second check next to Gemini or Claude when one is.
@@ -36,6 +40,15 @@ class Settings(BaseSettings):
     admin_email: str | None = None
     admin_password: str | None = None
     admin_name: str = "College Admin"
+
+    @field_validator("database_url")
+    @classmethod
+    def _driver(cls, v: str) -> str:
+        """Accept connection strings as hosts give them (postgres://, postgresql://) and use the installed psycopg 3 driver."""
+        for prefix in ("postgres://", "postgresql://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v[len(prefix):]
+        return v
 
     @property
     def cors_list(self) -> list[str]:

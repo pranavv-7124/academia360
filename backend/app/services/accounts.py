@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-import shutil
 from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.services import blobs
 from app.core import clock
 from app.core.config import get_settings
 from app.core.security import hash_password
@@ -65,18 +65,18 @@ def identity_dir(request_id: str) -> Path:
 
 def save_identity_files(req: VerificationRequest, card: bytes, card_ext: str, frames: list[bytes]) -> None:
     d = identity_dir(req.id)
-    (d / f"id_card{card_ext}").write_bytes(card)
+    blobs.put(d / f"id_card{card_ext}", card)
     paths = []
     for i, f in enumerate(frames):
         p = d / f"camera_{i}.jpg"
-        p.write_bytes(f)
+        blobs.put(p, f)
         paths.append(str(p))
     req.files = {"id_card": str(d / f"id_card{card_ext}"), "frames": paths}
 
 
 def delete_identity_files(req: VerificationRequest) -> None:
     d = get_settings().storage_dir / "identity" / req.id
-    shutil.rmtree(d, ignore_errors=True)
+    blobs.remove_tree(d)
     req.files = {"deleted_at": clock.now().isoformat()}
 
 
@@ -86,7 +86,7 @@ def save_photo(user: User, jpeg: bytes) -> None:
     d = get_settings().storage_dir / "photos"
     d.mkdir(parents=True, exist_ok=True)
     p = d / f"{user.id}.jpg"
-    p.write_bytes(jpeg)
+    blobs.put(p, jpeg)
     user.photo_path = str(p)
 
 

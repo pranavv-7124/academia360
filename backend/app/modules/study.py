@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.services import blobs
 from app.core import clock
 from app.core.config import get_settings
 from app.core.db import get_db
@@ -92,7 +93,7 @@ async def post_material(class_id: str, title: str = Form(..., min_length=2, max_
         folder.mkdir(parents=True, exist_ok=True)
         fid = uid()
         path = folder / f"{fid}{Path(name).suffix.lower()}"
-        path.write_bytes(data)
+        blobs.put(path, data)
         stored.append({"id": fid, "name": name, "size": len(data), "path": str(path),
                        "content_type": f.content_type or mimetypes.guess_type(name)[0] or "application/octet-stream"})
     m.files = stored
@@ -111,7 +112,7 @@ def delete_material(material_id: str, user: User = Depends(current_user), db: Se
         raise HTTPException(404, "Material not found")
     require_class_staff(db, m.class_id, user)
     for f in m.files or []:
-        Path(f["path"]).unlink(missing_ok=True)
+        blobs.remove(f["path"])
     audit.record(db, action="material.deleted", entity="material", entity_id=m.id, actor_id=user.id, data={"title": m.title})
     db.delete(m)
     db.commit()
@@ -125,7 +126,7 @@ def material_file(material_id: str, file_id: str, user: User = Depends(current_u
         raise HTTPException(404, "Material not found")
     require_class_member(db, m.class_id, user)
     f = next((f for f in m.files or [] if f["id"] == file_id), None)
-    if not f or not Path(f["path"]).exists():
+    if not f or not blobs.exists(f["path"]):
         raise HTTPException(404, "File not found")
     return FileResponse(f["path"], media_type=f["content_type"], filename=f["name"])
 
