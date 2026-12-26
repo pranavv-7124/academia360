@@ -103,7 +103,15 @@ def test_local_model_marks_without_any_ai_key(client, w, local):
     assert out["legibility"] == "typed"
 
 
+def _as_full_model(monkeypatch):
+    """Make the trained test model report itself as the full model (with the transformer scorer)."""
+    from app.services import local_marker
+    real = local_marker.mark
+    monkeypatch.setattr(local_marker, "mark", lambda *a, **k: {**real(*a, **k), "full": True})
+
+
 def test_cloud_and_local_disagreeing_is_flagged_and_moderate_takes_the_higher(monkeypatch, local):
+    _as_full_model(monkeypatch)
     monkeypatch.setattr(local, "gemini_api_key", "k")
     monkeypatch.setattr(local, "ai_provider", "gemini")
     harsh = {"criteria": [{"id": "c1", "score": 0.5, "evidence": [], "reasoning": "Too brief.", "missing": []}], "feedback": "",
@@ -119,6 +127,24 @@ def test_cloud_and_local_disagreeing_is_flagged_and_moderate_takes_the_higher(mo
     assert mod["second_model"].startswith("academia360-local") and mod["agreement"] == 0.0
     strict = gradesense.suggest("DS", "", crit, text, style="strict")["criteria"][0]
     assert strict["needs_check"] and strict["score"] == 0.5 and "second check suggested" in strict["reasoning"]
+
+
+def test_classic_only_model_is_a_quiet_second_opinion(monkeypatch, local):
+    """Without PyTorch the local model can't tell when half an answer is missing, so it never raises the mark or flags."""
+    monkeypatch.setattr(local, "gemini_api_key", "k")
+    monkeypatch.setattr(local, "ai_provider", "gemini")
+    harsh = {"criteria": [{"id": "c1", "score": 0.5, "evidence": [], "reasoning": "Too brief.", "missing": []}], "feedback": "",
+             "legibility": "typed", "confidence": "medium"}
+    body = {"candidates": [{"content": {"parts": [{"text": json.dumps(harsh)}]}}]}
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: httpx.Response(200, json=body, request=httpx.Request("POST", a[0])))
+    crit = [{"id": "c1", "title": "Stack vs queue", "max_marks": 4,
+             "model_answer": "A stack is last in first out with push and pop at the top; a queue is first in first out."}]
+    text = "A stack is LIFO, we push and pop at the top. A queue is FIFO: insert at the rear and delete from the front."
+    out = gradesense.suggest("DS", "", crit, text, style="lenient")
+    c = out["criteria"][0]
+    assert c["score"] == 0.5 and c["second_opinion"] > 0.5  # shown, but the cloud mark stands
+    assert not c.get("needs_check") and "first_opinion" not in c and "second check" not in c["reasoning"]
+    assert out["second_advisory"] and out["agreement"] == 1.0
 
 
 def test_scanned_submission_is_read_by_ocr(local):

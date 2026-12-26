@@ -191,7 +191,7 @@ function Workspace({ d }: { d: any }) {
                     {ai.pages_read && <span>read {ai.pages_read} page image{ai.pages_read > 1 ? "s" : ""}</span>}
                     <span className="capitalize">{ai.style || a.marking_style || "moderate"} marking</span>
                   </div>
-                  <p className="text-[11px] text-muted">{ai.model}{ai.second_model && <> · cross-checked with {ai.second_model}</>}</p>
+                  <p className="text-[11px] text-muted">{ai.model}{ai.second_model && (ai.second_advisory ? <> · the local model's marks are shown for reference</> : <> · cross-checked with {ai.second_model}</>)}</p>
                   {ai.confidence === "low" && <p className="rounded-lg bg-late-soft px-2.5 py-1.5 text-xs text-late">Low confidence: check this one carefully before saving.</p>}
                   {ai.needs_check && <p className="rounded-lg bg-late-soft px-2.5 py-1.5 text-xs text-late">Parts of this submission were hard to read. Nothing was deducted for what couldn't be read; please check those pages yourself.</p>}
                   {ai.read_text && (
@@ -208,6 +208,7 @@ function Workspace({ d }: { d: any }) {
                         ? `The two checks disagree here (${marks(c.first_opinion ?? c.score)} and ${marks(c.second_opinion)}). Please look at this one.`
                         : c.rough ? "A rough guide only. Please look at this one." : c.off_topic ? "" : "Please look at this one."}</p>}
                       {c.reasoning && <p className="mt-1 text-muted">{c.reasoning}</p>}
+                      {ai.second_advisory && c.second_opinion != null && <p className="mt-1 text-[12px] text-muted">Local model: {marks(c.second_opinion)}/{marks(c.max)}, for reference only.</p>}
                       {c.evidence.map((e: string, i: number) => <p key={i} className="mt-1 border-l-2 border-ink-300 pl-2 italic">"{e}"</p>)}
                       {c.read_from_image && <p className="mt-1 text-[11px] text-muted">Quoted from the page image</p>}
                       {!c.verified && !c.read_from_image && c.evidence.length > 0 && <p className="mt-1 text-[11px] text-late">Quote not found in the extracted text</p>}

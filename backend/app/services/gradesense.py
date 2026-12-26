@@ -210,13 +210,20 @@ def _cloud(p: str, title, description, criteria, text, file, style, query) -> di
 
 def combine(primary: dict, second: dict, style: str) -> dict:
     """Put the local model's marks next to the cloud AI's. Big disagreements are flagged for the teacher, and in
-    moderate or lenient marking the higher of the two is suggested, so one harsh reading can't cost the student marks."""
+    moderate or lenient marking the higher of the two is suggested, so one harsh reading can't cost the student marks.
+
+    Only the full local model (with its transformer scorer) gets that say. The classic-only model, used where PyTorch
+    isn't installed, reads wording rather than meaning and can't tell when half an answer is missing, so its marks are
+    shown as a quiet second opinion: they never raise the suggested mark and never flag a disagreement."""
     by_id = {c["id"]: c for c in second["criteria"]}
+    advisory = second.get("full") is False
     for c in primary["criteria"]:
         o = by_id.get(c["id"])
         if not o:
             continue
         c["second_opinion"] = o["score"]
+        if advisory:
+            continue
         if abs(o["score"] - c["score"]) >= 0.25 * c["max"]:
             c["needs_check"] = True
             if o["score"] > c["score"] and style in ("lenient", "moderate"):
@@ -228,6 +235,8 @@ def combine(primary: dict, second: dict, style: str) -> dict:
                 c["reasoning"] = (c.get("reasoning", "") + f" The second check suggested {o['score']:g}. Please look at this criterion.").strip()
     primary["total"] = float(sum(Decimal(str(c["score"])) for c in primary["criteria"]))
     primary["second_model"] = second["model"]
+    if advisory:
+        primary["second_advisory"] = True
     primary["agreement"] = round(sum(1 for c in primary["criteria"] if not c.get("needs_check")) / max(len(primary["criteria"]), 1), 2)
     return primary
 

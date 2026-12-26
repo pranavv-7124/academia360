@@ -164,7 +164,7 @@ class LocalGrader:
         strengths = [f"{o['title']}: well covered" for o in out if o["max"] and o["score"] / o["max"] >= 0.75][:3]
         improvements = [f"{o['title']}: add {', '.join(o['missing'][:3])}" for o in out if o["missing"]][:3]
         conf = max((o["uncertainty"] for o in out), default=0.0)
-        return {"model": self.name, "criteria": out, "strengths": strengths, "improvements": improvements,
+        return {"model": self.name, "full": self.cross is not None, "criteria": out, "strengths": strengths, "improvements": improvements,
                 "feedback": _feedback(out), "confidence": "high" if conf < 0.1 else "medium" if conf < 0.2 else "low",
                 "total": float(sum(o["score"] for o in out)), "style": style}
 

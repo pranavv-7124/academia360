@@ -11,7 +11,7 @@ COPY frontend/ ./
 RUN npm run build
 
 FROM python:3.12-slim AS model
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HF_HOME=/tmp/hf
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HF_HOME=/tmp/hf LOKY_MAX_CPU_COUNT=1
 RUN pip install --no-cache-dir "datasets>=2.20" "scikit-learn>=1.4" "pandas>=2.2" "pyarrow>=15" "joblib>=1.3" \
     "rapidfuzz>=3.6" matplotlib
 COPY ml /ml
@@ -20,7 +20,7 @@ RUN python -m gradesense_ml.train --sources asag2024 --cross off --out /model --
 
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 AUTO_CREATE_TABLES=false MIRROR_FILES_TO_DB=true \
-    STORAGE_DIR=/home/app/storage PYTHONPATH=/app/backend:/app/ml MALLOC_ARENA_MAX=2
+    STORAGE_DIR=/home/app/storage PYTHONPATH=/app/backend:/app/ml MALLOC_ARENA_MAX=2 LOKY_MAX_CPU_COUNT=1
 RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app/backend

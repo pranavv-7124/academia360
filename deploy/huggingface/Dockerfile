@@ -14,7 +14,7 @@ WORKDIR /src/frontend
 RUN npm ci --no-audit --no-fund && npm run build
 
 FROM python:3.12-slim AS model
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HF_HOME=/tmp/hf
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HF_HOME=/tmp/hf LOKY_MAX_CPU_COUNT=1
 COPY --from=src /src/ml /ml
 WORKDIR /ml
 RUN pip install --no-cache-dir "datasets>=2.20" "scikit-learn>=1.4" "pandas>=2.2" "pyarrow>=15" "joblib>=1.3" \
