@@ -76,6 +76,20 @@ def test_train_offline_and_grade(tmp_path):
     assert off["off_topic"] and off["score"] == 0 and "doesn't seem to address" in off["reasoning"]
     assert not good["criteria"][0]["off_topic"]
 
+    # A rubric with bare labels and a code answer, like a SQL lab: the label isn't treated as ideas to find
+    sql = ("SELECT d.name, COUNT(*) AS total FROM employee e JOIN dept d ON d.id = e.dept_id\n"
+           "GROUP BY d.name HAVING COUNT(*) > 5;\n-- query 2: average salary per department\n"
+           "SELECT d.name, AVG(e.salary) FROM employee e JOIN dept d ON d.id = e.dept_id GROUP BY d.name;")
+    labels = [{"id": "c", "title": "Correctness", "max_marks": 12}, {"id": "q", "title": "Query quality", "max_marks": 5}]
+    brief = "Write SQL queries using joins, group by and aggregate functions on the employee and dept tables."
+    lab = g.grade("SQL Lab 3: Joins and Aggregates", brief, labels, sql)
+    for c in lab["criteria"]:
+        assert not c["off_topic"] and c["score"] > 0 and c["rough"] and c["needs_check"] and not c["missing"]
+        assert "rough guide" in c["reasoning"]
+    assert "quality in more detail" not in lab["feedback"] and "explain" not in lab["feedback"]
+    junk = g.grade("SQL Lab 3: Joins and Aggregates", brief, labels, "I enjoyed the cricket match on Sunday with my friends.")
+    assert all(c["off_topic"] and c["score"] == 0 for c in junk["criteria"])
+
 
 def _page_image(text_lines, angle=2.0):
     from PIL import Image, ImageDraw, ImageFilter, ImageFont

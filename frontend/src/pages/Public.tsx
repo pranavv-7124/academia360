@@ -9,7 +9,7 @@ import { Button, Field, Input, Panel, cx } from "../components/ui";
 import { api, DEMO } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { fmtExact } from "../lib/format";
-import { CONTACT_EMAIL, REPO_URL, TEAM, teamLine } from "../lib/site";
+import { CONTACT_EMAIL, GUIDES, REPO_URL, TEAM, teamLine } from "../lib/site";
 
 /** Mini live demo of the penalty rule, used on the landing page. */
 function PenaltyDemo() {
@@ -192,6 +192,17 @@ export function AboutPage() {
                   <a href={t.github} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-ink-600 hover:underline"><GithubMark />GitHub</a>
                   <a href={t.linkedin} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-ink-600 hover:underline"><LinkedinMark />LinkedIn</a>
                 </div>
+              </li>
+            ))}
+          </ul>
+          <h3 className="mt-8 text-sm font-semibold text-muted">Guided by</h3>
+          <ul className="mt-3 grid gap-4 sm:grid-cols-3">
+            {GUIDES.map((g) => (
+              <li key={g.name} className="rounded-2xl border border-line bg-surface p-5">
+                <span className="flex size-12 items-center justify-center rounded-full bg-marigold-100 text-base font-semibold text-marigold-700">{initials(g.name)}</span>
+                <p className="mt-4 font-semibold">{g.name}</p>
+                <p className="text-sm text-muted">{g.role}</p>
+                <p className="mt-3 text-sm text-muted">{g.note}</p>
               </li>
             ))}
           </ul>

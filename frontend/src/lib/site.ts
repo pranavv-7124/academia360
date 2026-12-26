@@ -10,6 +10,11 @@ export const TEAM: Member[] = [
     github: "https://github.com/omakolkar4", linkedin: "https://www.linkedin.com/in/om-akolkar07/" },
 ];
 
+/** Faculty who guide the project. Shown on the About page; no contact details. */
+export const GUIDES: { name: string; role: string; note: string }[] = [
+  { name: "Chhaya Mhaske", role: "Project Guide", note: "Guides the project's direction and reviews each milestone with the team." },
+];
+
 /** The main contact address, shown in the footer and on the About page (VITE_CONTACT_EMAIL at build time overrides it). */
 export const CONTACT_EMAIL: string = import.meta.env.VITE_CONTACT_EMAIL || TEAM[0].email;
 

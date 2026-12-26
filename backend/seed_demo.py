@@ -216,18 +216,18 @@ def main():
                           "Clear notation with a legend, keys underlined, and a short explanation of each design choice.")))
         a2 = make(dbms, "Normalisation Worksheet", -14, "Normalise the given relations to 3NF and BCNF. Show functional "
                   "dependencies and prove the decomposition is lossless.",
-                  rubric(("Functional dependencies", "", 6), ("Decomposition", "", 8), ("Justification", "", 6)),
+                  rubric(("Functional dependencies", "Lists every functional dependency in the relation and finds the candidate keys", 6), ("Decomposition", "Decomposes step by step into 2NF, 3NF and BCNF with lossless joins and preserved dependencies", 8), ("Justification", "Explains why each step removes a partial or transitive dependency, with an example anomaly", 6)),
                   day_counting="working")
         a3 = make(dbms, "SQL Lab 3: Joins and Aggregates", -3, "Write SQL queries for the 8 questions in the lab sheet. "
-                  "Upload a single .sql file.", rubric(("Correctness", "", 12), ("Query quality", "", 5), ("Comments", "", 3)),
+                  "Upload a single .sql file.", rubric(("Correctness", "Each query returns the right rows: correct joins, group by and aggregate functions such as count and avg", 12), ("Query quality", "Readable queries with table aliases, explicit join conditions, and having used only for filtering groups", 5), ("Comments", "A short comment above each query saying what it returns", 3)),
                   allowed_types=["sql", "txt"], penalty_unit="hour", penalty_rate=0.5, max_penalty=6, kind="code", marking_style="strict",
                   hard_cutoff=(NOW + timedelta(days=4)).replace(hour=18, minute=29).isoformat())
         a4 = make(dbms, "Mini Project Proposal", 5, "Submit a 2-page proposal for your DBMS mini project: problem, scope, "
-                  "ER sketch and tech stack.", rubric(("Problem clarity", "", 4), ("Scope", "", 3), ("Design", "", 3)), max_marks=10)
+                  "ER sketch and tech stack.", rubric(("Problem clarity", "States who has the problem, why it matters and what success looks like", 4), ("Scope", "Lists the features in and out of scope for the semester, with users and data", 3), ("Design", "An ER sketch of the main entities and a justified choice of tech stack", 3)), max_marks=10)
         a5 = make(dbms, "Transactions Case Study", 12, "Analyse the given schedules for conflict serializability.",
                   [], max_marks=15, status="draft")
         b1 = make(os_, "CPU Scheduling Analysis", -10, "Compare FCFS, SJF and Round Robin for the given process table. "
-                  "Include Gantt charts and waiting times.", rubric(("Calculations", "", 10), ("Analysis", "", 6), ("Charts", "", 4)))
+                  "Include Gantt charts and waiting times.", rubric(("Calculations", "Correct completion, turnaround and waiting times for FCFS, SJF and round robin", 10), ("Analysis", "Compares average waiting times and explains which algorithm suits which workload", 6), ("Charts", "A labelled Gantt chart for each algorithm with the time axis marked", 4)))
         b2 = make(os_, "Deadlock Detection Program", 9, "Implement the Banker's algorithm in Python.", [], max_marks=25,
                   allowed_types=["py", "zip"], kind="code")
 
