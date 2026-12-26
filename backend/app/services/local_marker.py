@@ -76,6 +76,9 @@ def warm() -> None:
     """
     if not (get_settings().local_model_enabled and (_folder() / "meta.json").exists()):
         return
+    if threading.current_thread() is not threading.main_thread():
+        # e.g. the test client, which starts the app on a worker thread: loading PyTorch there can hang on Windows
+        return
     import logging
     import time
     log = logging.getLogger("academia360")
