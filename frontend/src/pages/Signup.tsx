@@ -277,8 +277,8 @@ export default function SignupPage({ kind: initialKind }: { kind?: Kind }) {
       </p>
       <div className="mt-6"><Stepper step={step} /></div>
 
-      <AnimatePresence mode="wait">
-        <motion.div key={step} initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -12 }} transition={{ duration: 0.18 }} className="mt-7">
+      {/* each step slides in as it arrives; no exit animation, which could stall and leave the wizard blank */}
+      <motion.div key={step} initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.18 }} className="mt-7">
           {step === 0 && (
             <form onSubmit={nextFromDetails} className="space-y-4">
               {!token && (
@@ -387,7 +387,6 @@ export default function SignupPage({ kind: initialKind }: { kind?: Kind }) {
             </div>
           )}
         </motion.div>
-      </AnimatePresence>
     </Shell>
   );
 }

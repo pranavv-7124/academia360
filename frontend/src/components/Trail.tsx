@@ -80,6 +80,8 @@ export type WeekItem = {
 const DAY = 86400000;
 
 /** Fourteen days on one line: three behind you, eleven ahead, "now" marked, every deadline a station. */
+const FLIP_AT = 0.82; // past this point a label would run off the right end of the line, so it opens leftwards
+
 export function WeekLine({ items, now = Date.now() }: { items: WeekItem[]; now?: number }) {
   const reduce = useReducedMotion();
   const start = new Date(now - 3 * DAY); start.setHours(0, 0, 0, 0);
@@ -98,13 +100,19 @@ export function WeekLine({ items, now = Date.now() }: { items: WeekItem[]; now?:
     })
     .filter((it) => it.t >= start.getTime() && it.t <= start.getTime() + span)
     .sort((a, b) => a.t - b.t);
-  const laneEnds = [-1, -1, -1];
+  // Lanes are worked out from the stretch of line each label really covers. Measured at the line's narrowest
+  // (880px, where a label takes the largest share), with labels near the right edge opening leftwards.
+  const MIN_W = 880, LABEL = 156, NUDGE = 12, GAP = 8;
+  const laneEnds = [-Infinity, -Infinity, -Infinity];
   const placed = visible.map((it) => {
     const p = pos(it.t);
-    let lane = laneEnds.findIndex((end) => p > end);
+    const flip = p > FLIP_AT, edge = p < 0.02;
+    const from = edge ? p : flip ? p - (LABEL - NUDGE) / MIN_W : p - NUDGE / MIN_W;
+    const to = from + LABEL / MIN_W;
+    let lane = laneEnds.findIndex((end) => from > end);
     if (lane === -1) lane = laneEnds.indexOf(Math.min(...laneEnds));
-    laneEnds[lane] = p + 0.16; // a label is about 16% of the line wide
-    return { ...it, p, lane };
+    laneEnds[lane] = to + GAP / MIN_W;
+    return { ...it, p, lane, flip, edge };
   });
   const nowP = pos(now);
   const lanes = Math.max(1, ...placed.map((x) => x.lane + 1));
@@ -144,8 +152,7 @@ export function WeekLine({ items, now = Date.now() }: { items: WeekItem[]; now?:
             : it.kind === "marked" ? "bg-ontime border-ontime" : it.kind === "submitted" ? "bg-ink-600 border-ink-600" : "bg-surface border-ink-600";
           const graceW = it.graceMinutes ? (it.graceMinutes * 60000) / span : 0;
           const lift = 22 + it.lane * 58; // label's distance above the line
-          const flip = it.p > 0.84; // near the right edge the label opens leftwards
-          const edge = it.p < 0.02; // pinned to the left edge: the label starts flush with it
+          const { flip, edge } = it; // near the right edge the label opens leftwards; pinned at the left edge it starts flush
           return (
             <div key={it.id} className="absolute z-[1]" style={{ left: `${it.p * 100}%`, bottom: 40, height: lift + 44 }}>
               <span aria-hidden className="absolute left-0 top-[44px] bottom-0 w-px bg-line" />

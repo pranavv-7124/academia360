@@ -348,13 +348,13 @@ export function AppLayout() {
         </div>
       </header>
       <main className="mx-auto max-w-[1240px] px-4 pb-32 pt-6 lg:px-8 lg:pb-16 lg:pt-9">
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div key={loc.pathname.split("/").slice(0, 3).join("/")}
-            initial={reduce ? { opacity: 0 } : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={reduce ? { opacity: 0 } : { opacity: 0, y: -6 }}
-            transition={{ duration: 0.22, ease: [0.25, 0.8, 0.25, 1] }}>
-            <Suspense fallback={<div className="flex h-64 items-center justify-center"><Loader2 className="size-5 animate-spin text-ink-400" /></div>}><Outlet /></Suspense>
-          </motion.div>
-        </AnimatePresence>
+        {/* Each page fades in as it arrives. There is deliberately no exit animation: with <Outlet /> the leaving page
+            already shows the next route, and an exit that stalls would leave the screen blank. */}
+        <motion.div key={loc.pathname.split("/").slice(0, 3).join("/")}
+          initial={reduce ? { opacity: 0 } : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, ease: [0.25, 0.8, 0.25, 1] }}>
+          <Suspense fallback={<div className="flex h-64 items-center justify-center"><Loader2 className="size-5 animate-spin text-ink-400" /></div>}><Outlet /></Suspense>
+        </motion.div>
       </main>
       <Dock />
       <Copilot open={copilot} onClose={() => setCopilot(false)} />
