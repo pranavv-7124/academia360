@@ -1,5 +1,5 @@
 #!/bin/sh
-# Start Academia 360 on a test server whose disk is wiped on restart (a Hugging Face Space).
+# Start Academia 360 on a test server whose disk is wiped on restart (Render, or a Hugging Face Space).
 # Uploaded files are copied into the database (MIRROR_FILES_TO_DB) and put back on disk when they are next opened.
 set -e
 cd /app/backend

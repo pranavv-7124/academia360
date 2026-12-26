@@ -1,0 +1,24 @@
+# Academia 360 test server on Render. Render asks for the three secrets (sync: false) when the service is created.
+services:
+  - type: web
+    name: academia360
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./deploy/render/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DEMO_PASSWORD
+        sync: false
+      - key: AI_PROVIDER
+        value: gemini
+      - key: SEED_DEMO
+        value: "1"
+      - key: DEMO_COLLEGE
+        value: mitadt

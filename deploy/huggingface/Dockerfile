@@ -35,7 +35,7 @@ RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/wh
 COPY --from=src /src/backend/ ./
 COPY --from=src /src/frontend/dist /app/frontend/dist
 COPY --from=src /src/ml/gradesense_ml /app/ml/gradesense_ml
-COPY --from=src /src/deploy/huggingface/start.sh /app/start.sh
+COPY --from=src /src/deploy/start.sh /app/start.sh
 RUN python -m app.services.faces --download
 COPY --from=model /model /app/ml/models/latest
 # Spaces run the container as user 1000
