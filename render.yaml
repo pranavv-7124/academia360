@@ -1,4 +1,13 @@
-# Academia 360 test server on Render. Render asks for the three secrets (sync: false) when the service is created.
+# Academia 360 test server on Render: the app plus a free Postgres database, connected automatically.
+# Render generates DEMO_PASSWORD (shown under the service's Environment tab) and asks only for GEMINI_API_KEY.
+# Free databases expire after 30 days: fine for a test round, upgrade or move before the real launch.
+databases:
+  - name: academia360-db
+    plan: free
+    region: singapore
+    databaseName: academia360
+    user: academia360
+
 services:
   - type: web
     name: academia360
@@ -11,10 +20,12 @@ services:
     autoDeploy: true
     envVars:
       - key: DATABASE_URL
-        sync: false
-      - key: GEMINI_API_KEY
-        sync: false
+        fromDatabase:
+          name: academia360-db
+          property: connectionString
       - key: DEMO_PASSWORD
+        generateValue: true
+      - key: GEMINI_API_KEY
         sync: false
       - key: AI_PROVIDER
         value: gemini
