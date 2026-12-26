@@ -88,8 +88,14 @@ export function WeekLine({ items, now = Date.now() }: { items: WeekItem[]; now?:
   const days = Array.from({ length: 14 }, (_, i) => new Date(start.getTime() + i * DAY));
 
   // stations in time order, each in the first lane where it doesn't collide with the previous label
+  // overdue work never falls off the line: anything older than the window is pinned to its left edge
   const visible = items
-    .map((it) => ({ ...it, t: new Date(it.at).getTime() }))
+    .map((it) => {
+      const t = new Date(it.at).getTime();
+      return it.kind === "overdue" && t < start.getTime()
+        ? { ...it, t: start.getTime(), note: `overdue since ${new Date(t).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` }
+        : { ...it, t };
+    })
     .filter((it) => it.t >= start.getTime() && it.t <= start.getTime() + span)
     .sort((a, b) => a.t - b.t);
   const laneEnds = [-1, -1, -1];
@@ -139,6 +145,7 @@ export function WeekLine({ items, now = Date.now() }: { items: WeekItem[]; now?:
           const graceW = it.graceMinutes ? (it.graceMinutes * 60000) / span : 0;
           const lift = 22 + it.lane * 58; // label's distance above the line
           const flip = it.p > 0.84; // near the right edge the label opens leftwards
+          const edge = it.p < 0.02; // pinned to the left edge: the label starts flush with it
           return (
             <div key={it.id} className="absolute z-[1]" style={{ left: `${it.p * 100}%`, bottom: 40, height: lift + 44 }}>
               <span aria-hidden className="absolute left-0 top-[44px] bottom-0 w-px bg-line" />
@@ -147,7 +154,7 @@ export function WeekLine({ items, now = Date.now() }: { items: WeekItem[]; now?:
               )}
               <motion.span aria-hidden className={cx("absolute bottom-[-6px] left-0 flex size-[15px] -translate-x-1/2 items-center justify-center rounded-full border-[3px]", tone)}
                 initial={reduce ? false : { scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 500, damping: 22, delay: 0.5 + i * 0.06 }} />
-              <motion.div className={cx("absolute top-0", flip ? "right-[-12px]" : "left-[-12px]")} initial={reduce ? false : { opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.55 + i * 0.06, duration: 0.3 }}>
+              <motion.div className={cx("absolute top-0", flip ? "right-[-12px]" : edge ? "left-0" : "left-[-12px]")} initial={reduce ? false : { opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.55 + i * 0.06, duration: 0.3 }}>
                 <Link to={it.href} className="group block w-[156px] rounded-lg border border-line bg-surface px-2.5 py-1.5 shadow-[0_1px_0_var(--color-line)] transition-colors hover:border-ink-400 focus-visible:outline-2 focus-visible:outline-ink-500">
                   <span className="flex items-center gap-1.5">
                     <span className="size-2 shrink-0 rounded-full" style={{ background: it.color }} />

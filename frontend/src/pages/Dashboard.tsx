@@ -108,12 +108,13 @@ function StudentWeek({ d, first, today }: { d: any; first?: string; today: strin
               <svg aria-hidden viewBox="0 0 400 120" className="absolute -right-6 bottom-0 h-28 w-[340px] opacity-[0.12]">
                 <path d="M0 110 C80 110 90 40 170 60 S280 10 400 20" fill="none" stroke="#fff" strokeWidth="6" strokeDasharray="2 14" strokeLinecap="round" />
               </svg>
-              <p id="next-h" className="text-sm text-ink-200">Next station: {next.assignment.class_name}</p>
+              <p id="next-h" className="text-sm text-ink-200">{new Date(next.effective_deadline).getTime() < Date.now() ? "Overdue" : "Next station"}: {next.assignment.class_name}</p>
               <h2 className="mt-1 text-2xl font-bold tracking-tight">{next.assignment.title}</h2>
               <p className="mt-1 text-sm text-ink-300">{fmtDate(next.effective_deadline, next.assignment.timezone)}{next.assignment.grace_minutes ? `, then a ${next.assignment.grace_minutes}-minute grace period` : ""}</p>
+              {new Date(next.effective_deadline).getTime() < Date.now() && <p className="mt-2 text-sm text-ink-200">You can still hand it in; the late rule on the assignment says what it costs. Or ask your teacher for an extension.</p>}
               <div className="mt-6 flex flex-wrap items-end justify-between gap-6">
                 <Countdown deadline={next.effective_deadline} graceMinutes={next.assignment.grace_minutes} />
-                <Link to={`/assignments/${next.assignment.id}`}><Button size="lg" className="bg-marigold-500 text-ink-900 hover:bg-marigold-400">Open and hand in</Button></Link>
+                <Link to={`/assignments/${next.assignment.id}`}><Button size="lg" className="bg-marigold-500 text-ink-900 hover:bg-marigold-400">{new Date(next.effective_deadline).getTime() < Date.now() ? "Open it" : "Open and hand in"}</Button></Link>
               </div>
             </section>
           ) : (
@@ -133,7 +134,8 @@ function StudentWeek({ d, first, today }: { d: any; first?: string; today: strin
         </div>
 
         <div className="space-y-10">
-          <Section title="Your receipts" action={<span className="text-xs text-muted">Each one is proof of exactly what you handed in, and when</span>}>
+          <Section title="Your receipts">
+            <p className="-mt-1 mb-3 text-[13px] text-muted">Each one is proof of exactly what you handed in, and when.</p>
             {d.recent.length ? (
               <ul className="space-y-3">
                 {d.recent.map((i: any, n: number) => <ReceiptStub key={i.assignment.id} i={i} delay={n * 0.05} />)}
