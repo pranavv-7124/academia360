@@ -129,8 +129,8 @@ def vary(text: str, i: int) -> str:
 
 
 def main():
-    db_path = get_settings().database_url
-    print("Database:", db_path)
+    from sqlalchemy.engine import make_url
+    print("Database:", make_url(get_settings().database_url).render_as_string(hide_password=True))
     with TestClient(app) as c:
         def post(url, token=None, **kw):
             r = c.post(url, headers={"Authorization": f"Bearer {token}"} if token else {}, **kw)
