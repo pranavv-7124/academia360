@@ -6,6 +6,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Countdown } from "../components/Countdown";
 import { Receipt, type Sub } from "../components/Receipt";
+import { WorkLine, type Station } from "../components/Trail";
 import { Avatar, Button, Empty, ErrorState, Field, Input, Modal, PageLoader, Panel, ProgressBar, Section, Select, StatePill, Tabs, Textarea, cx } from "../components/ui";
 import { PrivateComments } from "../components/Classwork";
 import { api, DEMO, download, uploadWithProgress } from "../lib/api";
@@ -40,7 +41,7 @@ function Header({ a, right }: { a: any; right?: React.ReactNode }) {
       <Link to={`/classes/${a.class_id}`} className="inline-flex items-center gap-1 text-sm text-muted hover:text-slate-ink"><ChevronLeft className="size-4" />{a.class_name}</Link>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight sm:text-[28px]">{a.title}</h1>
+          <h1 className="text-[28px] font-extrabold leading-tight tracking-[-0.025em] sm:text-[36px]">{a.title}</h1>
           <p className="mt-1 text-sm text-muted">{marks(a.max_marks)} marks, due {fmtDate(a.deadline, a.timezone, true)} <span className="text-xs">({a.timezone})</span></p>
         </div>
         {right}
@@ -65,10 +66,16 @@ function StudentWorkspace({ a }: { a: any }) {
   const cutoffPassed = a.policy.hard_cutoff && new Date(a.policy.hard_cutoff) < new Date();
 
   const refresh = () => { qc.invalidateQueries({ queryKey: ["assignment", a.id] }); qc.invalidateQueries({ queryKey: ["my-subs", a.id] }); qc.invalidateQueries({ queryKey: ["dashboard"] }); };
+  const appeals = useQuery({ queryKey: ["appeals"], queryFn: () => api<any[]>("/api/appeals") });
+  const trail = studentTrail(a, me, subs.data || [], (appeals.data || []).filter((x) => x.assignment_id === a.id));
 
   return (
     <div className="space-y-8">
       <Header a={a} right={<StatePill state={me.state} className="h-7 px-3 text-[13px]" />} />
+      <div className="rounded-2xl border border-line bg-surface px-5 py-5 sm:px-6">
+        <p className="mb-4 text-sm font-semibold">The trail of this piece of work</p>
+        <WorkLine stations={trail} label="The trail of this piece of work" />
+      </div>
       <div className="grid gap-8 lg:grid-cols-[1fr_400px] [&>*]:min-w-0">
         <div className="min-w-0 space-y-8">
           {released && <ResultCard a={a} me={me} onAppeal={() => setAppealOpen(true)} />}
@@ -156,6 +163,37 @@ function StudentWorkspace({ a }: { a: any }) {
       <AppealModal a={a} open={appealOpen} onClose={() => setAppealOpen(false)} />
     </div>
   );
+}
+
+function studentTrail(a: any, me: any, subs: Sub[], queries: any[]): Station[] {
+  const tz = a.timezone;
+  const now = Date.now();
+  const due = new Date(me.effective_deadline).getTime();
+  const extended = me.effective_deadline !== a.deadline && due > new Date(a.deadline).getTime();
+  const out: Station[] = [{ key: "set", label: "Set", when: fmtDay(a.opens_at || a.created_at, tz), tone: "done", detail: `${marks(a.max_marks)} marks` }];
+  const versions = [...subs].reverse(); // oldest first
+  const shown = versions.length > 3 ? [versions[0], versions[versions.length - 1]] : versions;
+  shown.forEach((v) => {
+    const st = v.current_status || v.status_at_receipt;
+    out.push({ key: v.id, label: versions.length > 3 && v === versions[versions.length - 1] ? `Handed in v${v.version} (of ${versions.length})` : `Handed in v${v.version}`,
+      when: fmtExact(v.received_at, tz), tone: st === "late" ? "late" : "done",
+      detail: <span className="font-mono text-[11px]">{v.receipt_id}</span> });
+  });
+  const released = me.grade?.status === "released";
+  if (!versions.length) out.push({ key: "hand-in", label: due < now ? "Not handed in" : "Hand it in", tone: due < now ? "missing" : "now", detail: due < now ? "Ask for an extension if you had a reason" : "Your receipt appears here" });
+  out.push({ key: "deadline", label: extended ? "Extended deadline" : "Deadline", when: fmtExact(me.effective_deadline, tz),
+    tone: due < now ? "done" : "next", detail: a.policy.grace_minutes ? `then ${a.policy.grace_minutes} min grace` : undefined });
+  out.push(released
+    ? { key: "marked", label: "Marked", when: me.grade.released_at ? fmtDay(me.grade.released_at, tz) : undefined, tone: "good", detail: <b className="num">{marks(me.final)} / {marks(a.max_marks)}</b> }
+    : { key: "marked", label: "Marked", tone: "next", detail: "Your teacher marks it, then releases it" });
+  for (const q of queries) {
+    out.push({ key: `q-${q.id}`, label: "You queried a mark", when: fmtDay(q.created_at, tz), tone: "done" });
+    out.push(q.status === "open"
+      ? { key: `qa-${q.id}`, label: "Answer", tone: "now", detail: "Waiting for your teacher" }
+      : { key: `qa-${q.id}`, label: q.outcome === "changed" ? "Mark changed" : "Answered", when: q.resolved_at ? fmtDay(q.resolved_at, tz) : undefined, tone: "good",
+          detail: q.outcome === "changed" ? <b className="num">{marks(q.awarded)} / {marks(q.max_marks)}</b> : undefined });
+  }
+  return out;
 }
 
 function Uploader({ a, versions, onDone }: { a: any; versions: number; onDone: (id: string) => void }) {
@@ -487,17 +525,10 @@ function TeacherBoard({ a }: { a: any }) {
           <Button variant="secondary" size="sm" icon={<History className="size-3.5" />} onClick={() => setHistoryOpen(true)}>History</Button>
         </div>} />
 
-      <Panel className="grid grid-cols-2 sm:grid-cols-5 sm:divide-x divide-line">
-        {[
-          ["Submitted", `${submitted}/${rows.length}`, ""], ["On time", rows.filter((r) => r.evaluation && r.evaluation.status !== "late").length, "ontime"],
-          ["Late", counts.late_any || 0, "late"], ["Missing", counts.missing || 0, "missing"], ["Graded", rows.filter((r) => r.grade).length, ""],
-        ].map(([l, v, t]) => (
-          <div key={l as string} className="p-4">
-            <p className="text-[13px] text-muted">{l}</p>
-            <p className={cx("mt-0.5 text-2xl font-semibold num", t === "late" && "text-late", t === "missing" && "text-missing", t === "ontime" && "text-ontime")}>{v}</p>
-          </div>
-        ))}
-      </Panel>
+      <div className="rounded-2xl border border-line bg-surface px-5 py-5 sm:px-6">
+        <p className="mb-4 text-sm font-semibold">Where this assignment is</p>
+        <WorkLine label="Where this assignment is" stations={classTrail(a, rows, submitted, counts)} />
+      </div>
 
       <div className="flex flex-wrap items-center gap-2">
         {firstToGrade && <Link to={`/assignments/${a.id}/grade/${firstToGrade.student.id}`}><Button icon={<Sparkles className="size-4" />}>Start grading</Button></Link>}
@@ -577,6 +608,23 @@ function TeacherBoard({ a }: { a: any }) {
       <AssignmentHistory a={a} open={historyOpen} onClose={() => setHistoryOpen(false)} />
     </div>
   );
+}
+
+function classTrail(a: any, rows: any[], submitted: number, counts: Record<string, number>): Station[] {
+  const tz = a.timezone;
+  const closed = new Date(a.deadline).getTime() < Date.now();
+  const graded = rows.filter((r) => r.grade).length;
+  const released = rows.filter((r) => r.grade?.status === "released").length;
+  const all = rows.length;
+  return [
+    { key: "set", label: a.status === "draft" ? "Draft" : "Set", when: fmtDay(a.opens_at || a.created_at, tz), tone: a.status === "draft" ? "now" : "done" },
+    { key: "in", label: `${submitted} of ${all} handed in`, tone: submitted >= all && all ? "done" : closed ? (submitted ? "done" : "missing") : "now",
+      detail: <span>{counts.late_any ? <span className="text-late">{counts.late_any} late</span> : "none late"}{counts.missing ? <span className="text-missing">, {counts.missing} missing</span> : ""}</span> },
+    { key: "deadline", label: closed ? "Closed" : "Deadline", when: fmtExact(a.deadline, tz), tone: closed ? "done" : "next" },
+    { key: "marked", label: `${graded} of ${submitted} marked`, tone: submitted && graded >= submitted ? "done" : graded ? "now" : "next" },
+    { key: "released", label: released ? `${released} released` : "Released", tone: submitted && released >= submitted ? "good" : released ? "now" : "next",
+      detail: released && released < submitted ? `${submitted - released} still to release` : undefined },
+  ];
 }
 
 function BulkAiModal({ a, rows, open, onClose, onDone }: { a: any; rows: any[]; open: boolean; onClose: () => void; onDone: () => void }) {

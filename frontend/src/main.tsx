@@ -81,7 +81,7 @@ function PublicOnly({ children }: { children: ReactNode }) {
 
 function ThemedToaster() {
   const { isDark } = useTheme();
-  return <Toaster position="bottom-right" offset={{ bottom: 96 }} mobileOffset={{ bottom: 96 }} theme={isDark ? "dark" : "light"} toastOptions={{ style: { fontFamily: "inherit", borderRadius: 12 } }} />;
+  return <Toaster position="bottom-right" offset={{ bottom: 24 }} mobileOffset={{ bottom: 96 }} theme={isDark ? "dark" : "light"} toastOptions={{ style: { fontFamily: "inherit", borderRadius: 12 } }} />;
 }
 
 /** Pages for some roles only: anyone else is sent home rather than shown a page they can't use. */

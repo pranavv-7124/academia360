@@ -1,3 +1,4 @@
+import { m as motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, ClipboardList, Download, ExternalLink, Lock, MessageSquare, Paperclip, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -5,7 +6,7 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { api, download } from "../lib/api";
 import { bytes, fmtDate, marks, relative } from "../lib/format";
-import { Avatar, Button, Empty, Field, Input, Modal, PageLoader, Panel, ProgressBar, Section, Select, StatePill, Textarea } from "./ui";
+import { Avatar, Button, Empty, Field, Input, Modal, PageLoader, Panel, ProgressBar, Section, Select, StatePill, Textarea, cx } from "./ui";
 
 const NO_TOPIC = "Not in a topic";
 
@@ -110,7 +111,19 @@ function AssignmentRow({ a, staff }: { a: any; staff: boolean }) {
   );
 }
 
-/** Assignments and materials, grouped by topic like a course outline. */
+/** A unit is complete once its work is all in and marked, in progress while any of it is still open. */
+function unitTone(list: any[], staff: boolean): "done" | "now" | "next" {
+  if (!list.length) return "next";
+  const now = Date.now();
+  if (staff) {
+    if (list.every((a) => a.status !== "draft" && new Date(a.deadline).getTime() < now && a.stats?.graded >= a.stats?.submitted)) return "done";
+    return list.some((a) => a.status !== "draft") ? "now" : "next";
+  }
+  if (list.every((a) => a.me && (a.me.final !== null || ["submitted", "late", "graded", "released"].includes(a.me.state)))) return "done";
+  return list.some((a) => new Date(a.deadline).getTime() > now || a.me?.state === "pending") ? "now" : "next";
+}
+
+/** Assignments and materials, laid out as the course's syllabus trail: one station per unit. */
 export function Classwork({ classId, staff, q }: { classId: string; staff: boolean; q: any }) {
   const mq = useQuery({ queryKey: ["materials", classId], queryFn: () => api<any[]>(`/api/classes/${classId}/materials`) });
   const [topic, setTopic] = useState("all");
@@ -144,16 +157,31 @@ export function Classwork({ classId, staff, q }: { classId: string; staff: boole
         )}
       </div>
       {empty ? <Empty title="Nothing here yet">{staff ? "Post an assignment or some study material. Give them a topic to build a course outline." : "Your teacher hasn't posted anything yet."}</Empty>
-        : shown.map(([t, g]) => (
-          <section key={t}>
-            <h3 className="mb-2 flex items-baseline gap-2 text-[15px] font-semibold">{t}
-              <span className="text-xs font-normal text-muted">{[g.assignments.length && `${g.assignments.length} assignment${g.assignments.length > 1 ? "s" : ""}`, g.materials.length && `${g.materials.length} material${g.materials.length > 1 ? "s" : ""}`].filter(Boolean).join(", ")}</span></h3>
-            <Panel className="divide-y divide-line">
-              {g.assignments.sort((x, y) => x.deadline.localeCompare(y.deadline)).map((a) => <AssignmentRow key={a.id} a={a} staff={staff} />)}
-              {g.materials.map((m) => <MaterialRow key={m.id} m={m} staff={staff} />)}
-            </Panel>
-          </section>
-        ))}
+        : (
+          <ol className="relative">
+            {shown.map(([t, g], n) => {
+              const tone = unitTone(g.assignments, staff);
+              return (
+                <motion.li key={t} className="relative grid grid-cols-[44px_1fr] gap-x-4 pb-10 last:pb-0"
+                  initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: n * 0.08, duration: 0.3 }}>
+                  {n < shown.length - 1 && <span aria-hidden className={cx("absolute bottom-0 left-[21px] top-11 w-[3px] rounded-full", tone === "done" ? "bg-ink-600" : "trail-dotted")} />}
+                  <span className={cx("relative z-[1] flex size-11 items-center justify-center rounded-full border-[3px] text-[15px] font-extrabold num",
+                    tone === "done" ? "border-ink-600 bg-ink-600 text-white" : tone === "now" ? "border-marigold-500 bg-marigold-400 text-ink-900" : "border-line bg-surface text-muted")}>
+                    {t === NO_TOPIC ? "·" : n + 1}
+                  </span>
+                  <section aria-label={t} className="min-w-0">
+                    <h3 className="flex flex-wrap items-baseline gap-x-3 pt-2 text-[18px] font-bold tracking-tight">{t}
+                      <span className="text-[13px] font-normal text-muted">{[g.assignments.length && `${g.assignments.length} assignment${g.assignments.length > 1 ? "s" : ""}`, g.materials.length && `${g.materials.length} material${g.materials.length > 1 ? "s" : ""}`].filter(Boolean).join(", ")}{tone === "done" ? ", complete" : tone === "now" ? ", in progress" : ""}</span></h3>
+                    <Panel className="mt-3 divide-y divide-line">
+                      {g.assignments.sort((x, y) => x.deadline.localeCompare(y.deadline)).map((a) => <AssignmentRow key={a.id} a={a} staff={staff} />)}
+                      {g.materials.map((m) => <MaterialRow key={m.id} m={m} staff={staff} />)}
+                    </Panel>
+                  </section>
+                </motion.li>
+              );
+            })}
+          </ol>
+        )}
       <PostMaterial classId={classId} open={posting} onClose={() => setPosting(false)} />
     </div>
   );

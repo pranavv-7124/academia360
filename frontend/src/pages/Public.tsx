@@ -1,10 +1,11 @@
 import { m as motion } from "framer-motion";
-import { FileCheck2, GraduationCap, IdCard, Mail, ScanFace, School, ShieldCheck, Upload, Users } from "lucide-react";
+import { Check, GraduationCap, IdCard, Mail, ScanFace, School, ShieldCheck, Users } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Logo } from "../components/Layout";
 import { ThemeButton } from "../components/ThemePicker";
+import { WorkTrail, type Station } from "../components/Trail";
 import { Button, Field, Input, Panel, cx } from "../components/ui";
 import { api, DEMO } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -48,48 +49,169 @@ export function Landing() {
         <Logo />
         <div className="flex items-center gap-2">
           <ThemeButton />
-          <Link to="/verify"><Button variant="ghost" size="sm">Verify a receipt</Button></Link>
+          <Link to="/about" className="hidden sm:block"><Button variant="ghost" size="sm">About</Button></Link>
+          <Link to="/verify"><Button variant="ghost" size="sm">Check a receipt</Button></Link>
           <Link to="/login"><Button variant="secondary" size="sm">Sign in</Button></Link>
         </div>
       </header>
-      <section className="mx-auto grid max-w-6xl items-center gap-12 px-5 pb-20 pt-10 lg:grid-cols-[1.1fr_1fr] lg:pt-16">
+
+      <section className="mx-auto grid max-w-6xl items-center gap-14 px-5 pb-20 pt-8 lg:grid-cols-[1.05fr_1fr] lg:pt-14">
         <div>
-          <h1 className="text-[2.6rem] font-bold leading-[1.05] tracking-tight text-slate-ink sm:text-6xl">
-            Every submission proven. Every deduction explained.
+          <h1 className="text-[2.9rem] font-extrabold leading-[0.98] tracking-[-0.035em] text-slate-ink sm:text-[4.4rem]">
+            Every piece of work leaves a trail.
           </h1>
-          <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">
-            Academia 360 collects assignments, stamps each one with a server receipt and file fingerprint, and works out late
-            penalties by your exact rules, so nobody argues about what was submitted or why marks were cut.
+          <p className="mt-7 max-w-xl text-[19px] leading-relaxed text-slate-ink/75">
+            Academia 360 records the life of each assignment, from the moment it's set to the final mark, so a student can prove what they
+            handed in and a teacher can show how they marked it. Not a feed of posts: a record nobody can quietly change.
           </p>
-          <div className="mt-8 flex flex-wrap gap-3">
+          <div className="mt-9 flex flex-wrap gap-3">
             <Link to="/signup"><Button size="lg" icon={<GraduationCap className="size-4" />}>I'm a student</Button></Link>
             <Link to="/signup/teacher"><Button size="lg" variant="secondary" icon={<School className="size-4" />}>I teach here</Button></Link>
           </div>
-          <p className="mt-4 text-sm text-muted">Students are verified automatically with a college ID card and a live photo. Teachers are approved by the college.</p>
+          <p className="mt-4 max-w-md text-sm text-muted">Students get in with their college ID card and a live selfie, checked in seconds. Teachers are approved by the college.</p>
         </div>
-        <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.1 }}>
-          <PenaltyDemo />
-        </motion.div>
+        <HeroTrail />
       </section>
-      <section className="border-t border-line bg-surface">
-        <div className="mx-auto grid max-w-6xl gap-10 px-5 py-16 md:grid-cols-3">
-          {[
-            { icon: Upload, t: "Receipts students can show", d: "Each upload gets a receipt ID, the server's receive time and a SHA-256 fingerprint. Anyone can check a receipt online." },
-            { icon: FileCheck2, t: "Penalties by your rules", d: "Grace periods, per-day or per-hour rates, working days, holidays, caps, minimum marks and hard cutoffs. Extensions recalculate instantly." },
-            { icon: ShieldCheck, t: "A record that can't be quietly edited", d: "Grades, overrides and policy changes go into a hash-chained log. Changing any past entry breaks the chain." },
-            { icon: IdCard, t: "Only real students", d: "Sign-up reads the college ID card, matches it to what the student typed and to a live photo, and blocks second accounts." },
-            { icon: School, t: "Teachers approved by the college", d: "Nobody can make themselves a teacher. Staff join through an admin's invite or a request the admin approves." },
-            { icon: Users, t: "College records built in", d: "Admins keep programme, year and CGPA up to date, so students see their real record next to their coursework." },
-          ].map((f) => (
-            <div key={f.t}>
-              <f.icon className="size-6 text-ink-600" />
-              <h3 className="mt-4 font-semibold">{f.t}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-muted">{f.d}</p>
+
+      <section aria-labelledby="feed-h" className="border-y border-line bg-surface">
+        <div className="mx-auto max-w-6xl px-5 py-20">
+          <h2 id="feed-h" className="max-w-2xl text-[2rem] font-extrabold leading-tight tracking-[-0.025em] sm:text-[2.6rem]">Not a class feed.</h2>
+          <p className="mt-3 max-w-2xl text-[17px] text-slate-ink/75">Most coursework tools are a stream of posts with a file folder attached. That's fine until someone asks what happened, and when.</p>
+          <div className="mt-10 overflow-hidden rounded-2xl border border-line">
+            <div className="grid grid-cols-[1fr_1fr] bg-paper text-[13px] font-semibold text-muted">
+              <p className="px-5 py-3">A class feed gives you</p><p className="border-l border-line px-5 py-3 text-ink-700">A trail gives you</p>
             </div>
+            {[
+              ["An upload time you have to take on trust", "A receipt with the server's time and a file fingerprint, which anyone can check online"],
+              ["\"Late\" with no explanation", "The deduction worked out by the rules written on the assignment, sentence by sentence"],
+              ["Marks that can change without a trace", "Every mark, override and extension chained into a ledger: editing the past breaks the chain"],
+              ["An AI score, or no help at all", "An AI suggestion that leans fair, shows its evidence, and a teacher signs off every mark"],
+              ["A comment thread for complaints", "A mark query on the record, answered criterion by criterion, with the outcome logged"],
+              ["Anyone with an email address", "Only verified students: ID card read, live face matched to it, one account per person"],
+            ].map(([a, b], i) => (
+              <motion.div key={a} className="grid grid-cols-[1fr_1fr] border-t border-line text-[15px]"
+                initial={{ opacity: 0 }} whileInView={{ opacity: 1 }} viewport={{ once: true, margin: "-40px" }} transition={{ delay: i * 0.06 }}>
+                <p className="px-5 py-4 text-muted">{a}</p>
+                <p className="flex gap-2.5 border-l border-line bg-ink-50/40 px-5 py-4 font-medium"><Check className="mt-0.5 size-4 shrink-0 text-ontime" strokeWidth={3} />{b}</p>
+              </motion.div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="views-h" className="mx-auto max-w-6xl px-5 py-20">
+        <h2 id="views-h" className="text-[2rem] font-extrabold leading-tight tracking-[-0.025em] sm:text-[2.6rem]">One record, three ways in.</h2>
+        <div className="mt-10 grid gap-10 md:grid-cols-3">
+          {[
+            { t: "Your week", who: "Students", d: "The next fourteen days on one line: what's due, what's in, grace periods shaded, and a receipt for everything handed in.", art: <MiniWeek /> },
+            { t: "The desk", who: "Teachers", d: "Work to mark as piles on a desk. AI suggests fair marks with the evidence, you decide, and queries arrive in one place.", art: <MiniDesk /> },
+            { t: "The gate", who: "College admins", d: "Everyone who signs up, and where they ended up: let in automatically, asked to retake a photo, sent to you, or blocked.", art: <MiniGate /> },
+          ].map((v, i) => (
+            <motion.div key={v.t} initial={{ opacity: 0, y: 14 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: "-60px" }} transition={{ delay: i * 0.1 }}>
+              <div className="flex h-36 items-center rounded-2xl border border-line bg-surface px-5">{v.art}</div>
+              <p className="mt-5 text-[13px] text-muted">{v.who}</p>
+              <h3 className="text-[22px] font-bold tracking-tight">{v.t}</h3>
+              <p className="mt-2 leading-relaxed text-slate-ink/75">{v.d}</p>
+            </motion.div>
           ))}
         </div>
       </section>
+
+      <section aria-labelledby="pen-h" className="border-t border-line bg-surface">
+        <div className="mx-auto grid max-w-6xl items-center gap-12 px-5 py-20 lg:grid-cols-[1fr_1.1fr]">
+          <div>
+            <h2 id="pen-h" className="text-[2rem] font-extrabold leading-tight tracking-[-0.025em] sm:text-[2.6rem]">Deductions you can check yourself.</h2>
+            <p className="mt-4 max-w-lg text-[17px] leading-relaxed text-slate-ink/75">Grace periods, per-day or per-hour rates, working days, holidays and caps are written on the assignment. Drag the slider: the deduction is worked out the same way for everyone, and explained.</p>
+          </div>
+          <PenaltyDemo />
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-6xl px-5 py-16">
+        <div className="flex flex-wrap items-center justify-between gap-6 rounded-2xl bg-ink-900 px-7 py-8 text-white sm:px-10">
+          <div>
+            <p className="text-[22px] font-bold tracking-tight">Got a receipt code?</p>
+            <p className="mt-1 text-ink-200">Anyone can check that a submission was received, when, and that the file hasn't changed since.</p>
+          </div>
+          <Link to="/verify"><Button size="lg" className="bg-marigold-500 text-ink-900 hover:bg-marigold-400">Check a receipt</Button></Link>
+        </div>
+      </section>
       <SiteFooter />
+    </div>
+  );
+}
+
+/** The hero: one piece of work's trail, played out once, station by station. */
+function HeroTrail() {
+  const stations: Station[] = [
+    { key: "set", label: "Set by Dr. Meera Iyer", when: "Mon 14 Dec, 10:00 am", tone: "done", detail: "SQL Lab 3: Joins and Aggregates, 20 marks" },
+    { key: "in", label: "Handed in, version 2", when: "Wed 23 Dec, 11:42:08 pm", tone: "done",
+      detail: <span className="font-mono text-[12px] text-ink-700">Receipt A360-7MZD-JF2V-X4NS</span> },
+    { key: "deadline", label: "Deadline", when: "Wed 23 Dec, 11:59 pm, then 15 minutes' grace", tone: "done", detail: "On time: no deduction" },
+    { key: "marked", label: "Marked 15.5 / 20", when: "Sat 26 Dec", tone: "good", detail: "AI suggested it with evidence; Dr. Iyer checked and signed it off" },
+    { key: "query", label: "Arjun queried one mark", when: "Sat 26 Dec", tone: "done", detail: "\"Query 4 uses HAVING correctly.\"" },
+    { key: "answer", label: "Answered on the record", when: "Sun 27 Dec", tone: "now", detail: "Rechecked criterion by criterion. Outcome logged." },
+  ];
+  return (
+    <motion.div initial={{ opacity: 0, y: 18, rotate: 0.8 }} animate={{ opacity: 1, y: 0, rotate: 0 }} transition={{ duration: 0.6, ease: [0.2, 0.8, 0.2, 1] }}
+      className="relative rounded-[22px] border border-line bg-surface p-6 shadow-[0_30px_70px_-35px_rgba(28,35,64,.45)] sm:p-8">
+      <div className="flex items-center justify-between gap-3 border-b border-dashed border-line pb-4">
+        <div className="flex items-center gap-3">
+          <span className="flex size-9 items-center justify-center rounded-xl bg-ink-600 text-[13px] font-bold text-white">AR</span>
+          <div><p className="text-[14px] font-semibold leading-tight">Arjun Rao</p><p className="font-mono text-[11px] text-muted">ADT23SOCB0001, verified</p></div>
+        </div>
+        <span className="text-[12px] text-muted">The trail of one assignment</span>
+      </div>
+      <WorkTrail stations={stations} className="mt-6" />
+      <span className="stamp pressed absolute right-6 top-[176px] text-[11px] text-ontime sm:right-8 sm:top-[184px]" style={{ animationDelay: "0.55s" }}>
+        <span>RECEIVED</span><span className="text-[9px] font-semibold">23 DEC 23:42</span>
+      </span>
+    </motion.div>
+  );
+}
+
+function MiniWeek() {
+  return (
+    <div className="relative h-16 w-full" aria-hidden>
+      <span className="absolute left-0 right-[58%] top-10 h-[3px] rounded-full bg-ink-600" />
+      <span className="trail-dotted-x absolute left-[42%] right-0 top-10 h-[3px]" />
+      <span className="absolute left-[42%] top-1 bottom-2 w-px bg-marigold-500" />
+      <span className="absolute left-[40%] top-0 rounded-full bg-marigold-500 px-1.5 text-[9px] font-bold text-ink-900">now</span>
+      {[12, 30, 62, 86].map((x, i) => (
+        <span key={x} className={cx("absolute top-[35px] size-3 -translate-x-1/2 rounded-full border-[3px]", i < 2 ? "border-ink-600 bg-ink-600" : "border-ink-600 bg-surface")} style={{ left: `${x}%` }} />
+      ))}
+      <span className="absolute left-[62%] top-[39px] h-[6px] w-6 rounded-r-full bg-marigold-400/60" />
+    </div>
+  );
+}
+
+function MiniDesk() {
+  return (
+    <div className="flex w-full items-end justify-center gap-5" aria-hidden>
+      {[9, 4, 7].map((n, i) => (
+        <div key={i} className="relative">
+          {Array.from({ length: Math.min(4, Math.ceil(n / 2.5)) }).map((_, k) => (
+            <span key={k} className="absolute h-14 w-16 rounded-md border border-line bg-surface" style={{ transform: `translate(${k * 3}px, ${-k * 3}px) rotate(${(k % 2 ? 1 : -1) * 1.5}deg)` }} />
+          ))}
+          <span className="relative flex h-14 w-16 items-center justify-center rounded-md border border-line bg-surface text-[20px] font-extrabold text-late">{n}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function MiniGate() {
+  return (
+    <div className="relative h-20 w-full" aria-hidden>
+      <span className="absolute left-0 top-3 text-[22px] font-extrabold">20</span>
+      <span className="absolute right-0 top-3 text-[22px] font-extrabold text-ontime">12</span>
+      <span className="absolute left-9 right-9 top-[26px] h-[3px] rounded-full bg-ink-600" />
+      {[35, 55, 75].map((x) => <span key={x} className="absolute top-[21px] size-3 -translate-x-1/2 rounded-full border-[3px] border-ink-600 bg-surface" style={{ left: `${x}%` }} />)}
+      <div className="absolute inset-x-0 bottom-0 flex justify-between text-[11px] text-muted">
+        <span className="flex items-center gap-1"><span className="size-2 rounded-full bg-marigold-400" />3 retakes</span>
+        <span className="flex items-center gap-1"><span className="size-2 rounded-full bg-ink-300" />3 to you</span>
+        <span className="flex items-center gap-1"><span className="size-2 rounded-full bg-missing" />2 blocked</span>
+      </div>
     </div>
   );
 }
@@ -169,7 +291,7 @@ export function AboutPage() {
     <div className="min-h-screen bg-paper">
       <header className="flex items-center justify-between px-5 py-4 sm:px-8"><Link to="/"><Logo /></Link><ThemeButton /></header>
       <main className="mx-auto max-w-3xl px-5 pb-16 pt-6">
-        <h1 className="text-3xl font-bold tracking-tight">About us</h1>
+        <h1 className="text-[2.6rem] font-extrabold leading-none tracking-[-0.035em] sm:text-[3.4rem]">About us</h1>
         <p className="mt-4 text-[17px] leading-relaxed">
           Academia 360 started as a question students ask every semester: why does one late upload cost marks with no explanation,
           and why does nobody trust the timestamp? We're building an assignment platform where deadlines are applied the same way
@@ -236,7 +358,7 @@ export function PrivacyPage() {
     <div className="min-h-screen bg-paper">
       <header className="flex items-center justify-between px-5 py-4 sm:px-8"><Link to="/"><Logo /></Link><ThemeButton /></header>
       <main className="mx-auto max-w-2xl px-5 pb-20 pt-6">
-        <h1 className="text-3xl font-bold tracking-tight">Privacy and your data</h1>
+        <h1 className="text-[2.2rem] font-extrabold leading-tight tracking-[-0.03em] sm:text-[2.8rem]">Privacy and your data</h1>
         <p className="mt-3 text-muted">Academia 360 handles identity documents and academic records, so here is exactly what it keeps, who can see it, and what you can do about it. This page is written to be read; your college's own privacy notice also applies.</p>
         {PRIVACY.map(([h, items]) => (
           <section key={h} className="mt-10">
@@ -283,7 +405,7 @@ export function AuthPage() {
       <div className="flex items-center justify-center px-5 py-12">
         <form onSubmit={(e: FormEvent) => { e.preventDefault(); go(form.email, form.password); }} className="w-full max-w-sm">
           <div className="mb-8 flex items-center justify-between lg:hidden"><Logo /><ThemeButton /></div>
-          <h1 className="text-2xl font-bold tracking-tight">Sign in</h1>
+          <h1 className="text-[28px] font-extrabold leading-tight tracking-[-0.025em] sm:text-[36px]">Sign in</h1>
           <p className="mt-1 text-sm text-muted">Use the email you verified with your college.</p>
           <div className="mt-6 space-y-4">
             <Field label="Email"><Input type="email" required value={form.email} onChange={set("email")} autoComplete="email" /></Field>
@@ -340,7 +462,7 @@ export function VerifyPage({ embedded = false }: { embedded?: boolean }) {
 
   const body = (
     <div className="mx-auto max-w-xl">
-      <h1 className="text-2xl font-bold tracking-tight">Verify a submission receipt</h1>
+      <h1 className="text-[28px] font-extrabold leading-tight tracking-[-0.025em] sm:text-[36px]">Verify a submission receipt</h1>
       <p className="mt-1 text-sm text-muted">Enter the receipt ID printed on a receipt. You can also check whether a file is exactly the one that was submitted.</p>
       <form onSubmit={check} className="mt-6 flex gap-2">
         <Input value={id} onChange={(e) => setId(e.target.value.toUpperCase())} placeholder="A360-XXXX-XXXX-XXXX" className="font-mono" aria-label="Receipt ID" />

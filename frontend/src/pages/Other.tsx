@@ -27,7 +27,7 @@ export function Requests({ embedded = false }: { embedded?: boolean }) {
   const go = (v: string) => { const n = new URLSearchParams(); n.set("tab", v); setParams(n, { replace: true }); };
   return (
     <div className="space-y-5">
-      {!embedded && <h1 className="text-2xl font-bold tracking-tight">Requests</h1>}
+      {!embedded && <h1 className="text-[28px] font-extrabold leading-tight tracking-[-0.025em] sm:text-[36px]">Requests</h1>}
       <Tabs value={section} onChange={go} items={[
         { value: "queries", label: "Mark queries", count: (counts.data || []).filter((p) => p.status === "open").length || undefined },
         { value: "time", label: "Time and penalties", count: extOpen.data?.length || undefined },
@@ -53,7 +53,7 @@ function RequestList({ embedded, staff, onlyExtensions = false }: { embedded: bo
     .sort((x, y) => +new Date(y.created_at) - +new Date(x.created_at));
   return (
     <div className="space-y-6">
-      {!embedded && !staff && <h1 className="text-2xl font-bold tracking-tight">My requests</h1>}
+      {!embedded && !staff && <h1 className="text-[28px] font-extrabold leading-tight tracking-[-0.025em] sm:text-[36px]">My requests</h1>}
       <Tabs value={tab} onChange={setTab} items={[{ value: "pending", label: staff ? "Waiting for you" : "Open" }, { value: "all", label: "All" }]} />
       {items.length === 0 ? <Empty icon={<Inbox className="size-8" />} title={tab === "pending" ? "Nothing waiting" : "No requests yet"}>
         {staff ? "Requests for more time or to waive a late penalty show up here." : "You can ask for more time, or ask about your marks, from any assignment page."}</Empty> : (
@@ -146,7 +146,7 @@ export function AuditPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Trust ledger</h1>
+        <h1 className="text-[28px] font-extrabold leading-tight tracking-[-0.025em] sm:text-[36px]">Trust ledger</h1>
         <p className="mt-1 max-w-2xl text-sm text-muted">Every submission, grade, override, extension and policy change {user?.role === "admin" ? "at your college" : "in your classes"}, in order. Each entry includes the fingerprint of the one before it, so a quiet edit to any past entry breaks the chain.</p>
       </div>
       {v.data && (
@@ -205,7 +205,7 @@ export function SettingsPage() {
   const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   return (
     <div className="max-w-3xl space-y-8">
-      <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
+      <h1 className="text-[28px] font-extrabold leading-tight tracking-[-0.025em] sm:text-[36px]">Settings</h1>
       <Section title="Appearance">
         <Panel className="p-5"><ThemeCards value={theme} onPick={setTheme} /></Panel>
       </Section>

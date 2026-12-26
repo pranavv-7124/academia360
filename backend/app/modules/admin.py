@@ -69,7 +69,18 @@ def overview(admin: User = Depends(require_admin), db: Session = Depends(get_db)
         "failed_24h": count(select(VerificationAttempt).where(VerificationAttempt.workspace_id == ws.id,
                                                               VerificationAttempt.outcome.in_(("failed", "duplicate")),
                                                               VerificationAttempt.created_at >= since)),
+        "gate": _gate(db, ws.id),
     }
+
+
+def _gate(db: Session, ws_id: str, days: int = 30) -> dict:
+    """What happened at the door over the last month: every sign-up attempt and where it ended up."""
+    rows = db.execute(select(VerificationAttempt.outcome, func.count()).where(
+        VerificationAttempt.workspace_id == ws_id, VerificationAttempt.created_at >= clock.now() - timedelta(days=days))
+        .group_by(VerificationAttempt.outcome)).all()
+    n = {o: c for o, c in rows}
+    return {"days": days, "attempts": sum(n.values()), "let_in": n.get("verified", 0), "retake": n.get("retake", 0),
+            "to_admin": n.get("pending", 0), "blocked": n.get("failed", 0) + n.get("duplicate", 0)}
 
 
 @router.get("/verifications")

@@ -104,3 +104,40 @@ body { @apply bg-paper text-slate-ink font-sans; }
 @layer base {
   .grid > * { min-width: 0; }
 }
+
+/* ---------- The trail ---------- */
+/* Future stretches of a trail are dotted: what hasn't happened yet. */
+.trail-dotted { background: repeating-linear-gradient(to bottom, var(--color-line) 0 4px, transparent 4px 9px); }
+.trail-dotted-x { background: repeating-linear-gradient(to right, var(--color-ink-300) 0 5px, transparent 5px 11px); border-radius: 2px; opacity: .7; }
+
+/* A receipt lands like a rubber stamp: slightly tilted, pressed in, then settles. */
+@keyframes stamp-in {
+  0% { transform: scale(1.6) rotate(-14deg); opacity: 0; }
+  60% { transform: scale(.94) rotate(-7deg); opacity: 1; }
+  100% { transform: scale(1) rotate(-8deg); opacity: 1; }
+}
+.stamp {
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
+  border: 2.5px solid currentColor; border-radius: 10px; padding: 4px 10px; transform: rotate(-8deg);
+  font-weight: 800; letter-spacing: .04em; line-height: 1.05;
+  mask-image: radial-gradient(circle at 30% 40%, #000 60%, rgba(0,0,0,.82) 61%, #000 75%);
+}
+.stamp.pressed { animation: stamp-in .45s cubic-bezier(.2,.9,.3,1.2) both; }
+
+/* Desktop navigation: the active tab is underlined by a short stroke of ink. */
+.nav-ink { position: relative; }
+.nav-ink[aria-current="page"]::after {
+  content: ""; position: absolute; left: 12px; right: 12px; bottom: -1px; height: 3px; border-radius: 3px 3px 0 0;
+  background: var(--color-ink-600);
+}
+
+/* Sheets of paper stacked into a pile: the teacher's desk. */
+.pile { position: relative; }
+.pile::before, .pile::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; border: 1px solid var(--color-line);
+  background: var(--color-surface); z-index: -1;
+}
+.pile::before { transform: translate(5px, 5px) rotate(1.2deg); }
+.pile::after { transform: translate(10px, 9px) rotate(-1deg); opacity: .7; }
+.pile.thin::after { display: none; }
+.pile.single::before, .pile.single::after { display: none; }

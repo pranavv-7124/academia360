@@ -15,7 +15,7 @@ import { classColor } from "./Dashboard";
 function Header({ title, sub, action }: { title: string; sub?: string; action?: React.ReactNode }) {
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-      <div><h1 className="text-2xl font-bold tracking-tight">{title}</h1>{sub && <p className="mt-1 text-sm text-muted">{sub}</p>}</div>
+      <div><h1 className="text-[28px] font-extrabold leading-tight tracking-[-0.025em] sm:text-[36px]">{title}</h1>{sub && <p className="mt-1 text-sm text-muted">{sub}</p>}</div>
       {action}
     </div>
   );

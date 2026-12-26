@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { ChecksList, useAuthedImage, type Check as VCheck } from "../components/Verification";
-import { Avatar, Button, Empty, ErrorState, Field, Input, Modal, PageLoader, Panel, Section, Select, Stat, StatePill, Tabs, Textarea } from "../components/ui";
+import { Avatar, Button, Empty, ErrorState, Field, Input, Modal, PageLoader, Panel, Section, Select, StatePill, Tabs, Textarea, cx } from "../components/ui";
+import { m as motion, useReducedMotion } from "framer-motion";
 import { api, DEMO } from "../lib/api";
 import { relative } from "../lib/format";
 
@@ -14,7 +15,7 @@ function Header({ title, sub, action }: { title: string; sub?: string; action?: 
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
+        <h1 className="text-[28px] font-extrabold leading-tight tracking-[-0.025em] sm:text-[36px]">{title}</h1>
         {sub && <p className="mt-1 text-sm text-muted">{sub}</p>}
       </div>
       {action}
@@ -31,28 +32,40 @@ export function AdminHome() {
   if (isLoading) return <PageLoader />;
   if (error) return <ErrorState error={error} onRetry={refetch} />;
   const failed = (attempts.data || []).filter((a) => a.outcome === "failed" || a.outcome === "duplicate").slice(0, 6);
+  const g = data.gate || { days: 30, attempts: 0, let_in: 0, retake: 0, to_admin: 0, blocked: 0 };
   return (
-    <div>
-      <Header title={data.institution.name} sub="Who gets into Academia 360 at your college, and their records."
-        action={<div className="flex gap-2"><Link to="/admin/invites"><Button variant="secondary" icon={<UserPlus className="size-4" />}>Invite staff</Button></Link>
-          <Link to="/admin/people"><Button variant="secondary" icon={<FileUp className="size-4" />}>Update records</Button></Link></div>} />
-      <Panel className="grid grid-cols-2 gap-6 p-5 sm:grid-cols-5">
-        <Stat label="Waiting for review" value={data.pending} tone={data.pending ? "late" : undefined} />
-        <Stat label="Verified students" value={data.students} />
-        <Stat label="Teaching staff" value={data.teachers} />
-        <Stat label="Open staff invites" value={data.open_invites} />
-        <Stat label="Failed sign-ups, 24 h" value={data.failed_24h} tone={data.failed_24h ? "missing" : undefined} />
-      </Panel>
-      <div className="mt-8 grid gap-8 lg:grid-cols-[1.4fr_1fr]">
+    <div className="space-y-10">
+      <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+        <div>
+          <p className="text-sm text-muted">{data.institution.name}</p>
+          <h1 className="mt-1 text-[34px] font-extrabold leading-none tracking-[-0.03em] sm:text-[44px]">The gate</h1>
+          <p className="mt-3 max-w-xl text-[15px] text-slate-ink/80">Everyone who gets into Academia 360 at your college comes through here: their ID card read, their face matched to it, one account per person.</p>
+        </div>
+        <div className="flex gap-2">
+          <Link to="/admin/invites"><Button variant="secondary" icon={<UserPlus className="size-4" />}>Invite staff</Button></Link>
+          <Link to="/admin/people"><Button variant="secondary" icon={<FileUp className="size-4" />}>Update records</Button></Link>
+        </div>
+      </div>
+
+      <GateFlow g={g} pending={data.pending} />
+
+      <div className="flex flex-wrap gap-x-10 gap-y-4 border-y border-line py-5">
+        <GateFigure label="verified students" value={data.students} />
+        <GateFigure label="teaching staff" value={data.teachers} />
+        <GateFigure label="open staff invites" value={data.open_invites} />
+        <GateFigure label="blocked in the last 24 hours" value={data.failed_24h} tone={data.failed_24h ? "missing" : undefined} />
+      </div>
+
+      <div className="grid gap-10 lg:grid-cols-[1.4fr_1fr]">
         <Section title="Waiting for you" action={<Link to="/admin/verifications" className="text-sm font-medium text-ink-600 hover:underline">Open queue</Link>}>
-          {!queue.data?.length ? <Panel className="p-8 text-center text-sm text-muted">Nobody is waiting. New sign-ups that pass every check are approved automatically.</Panel> : (
+          {!queue.data?.length ? <Panel className="p-8 text-center text-sm text-muted">Nobody is waiting. Sign-ups that pass every check are let in automatically.</Panel> : (
             <Panel className="divide-y divide-line">
               {queue.data.slice(0, 6).map((v) => (
                 <Link key={v.id} to={`/admin/verifications?open=${v.id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-paper">
                   <Avatar name={v.user.name} size={36} />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{v.user.name} <span className="font-normal text-muted">· {KIND[v.kind]}</span></p>
-                    <p className="truncate text-xs text-muted">{v.flags.length ? `Check: ${v.flags.join(", ")}` : "All checks passed"} · {relative(v.created_at)}</p>
+                    <p className="truncate text-sm font-medium">{v.user.name} <span className="font-normal text-muted">({KIND[v.kind]})</span></p>
+                    <p className="truncate text-xs text-muted">{v.flags.length ? `Check: ${v.flags.join(", ")}` : "All checks passed"}, {relative(v.created_at)}</p>
                   </div>
                   {v.duplicate_of && <ShieldAlert className="size-4 text-missing" aria-label="Possible duplicate account" />}
                 </Link>
@@ -60,14 +73,14 @@ export function AdminHome() {
             </Panel>
           )}
         </Section>
-        <Section title="Blocked sign-up attempts">
+        <Section title="Turned away at the gate">
           {!failed.length ? <Panel className="p-8 text-center text-sm text-muted">No blocked attempts.</Panel> : (
             <Panel className="divide-y divide-line">
               {failed.map((a) => (
                 <div key={a.id} className="px-4 py-3">
                   <p className="flex items-center gap-2 text-sm font-medium"><Ban className="size-3.5 text-missing" />{a.email}
                     {a.roll_number && <span className="font-mono text-xs text-muted">{a.roll_number}</span>}</p>
-                  <p className="mt-0.5 text-xs text-muted">{a.summary} · {relative(a.created_at)}</p>
+                  <p className="mt-0.5 text-xs text-muted">{a.summary}, {relative(a.created_at)}</p>
                 </div>
               ))}
             </Panel>
@@ -75,6 +88,67 @@ export function AdminHome() {
         </Section>
       </div>
     </div>
+  );
+}
+
+function GateFigure({ label, value, tone }: { label: string; value: React.ReactNode; tone?: "missing" }) {
+  return (
+    <div>
+      <p className={cx("text-[26px] font-bold leading-none tracking-tight num", tone === "missing" && "text-missing")}>{value}</p>
+      <p className="mt-1 text-[12px] text-muted">{label}</p>
+    </div>
+  );
+}
+
+/** The month at the door as one line: attempts come in on the left; most leave through "let in", the rest branch off below. */
+function GateFlow({ g, pending }: { g: any; pending: number }) {
+  const reduce = useReducedMotion();
+  const exits = [
+    { key: "retake", label: "asked to retake a photo", n: g.retake, tone: "bg-marigold-400 border-marigold-500", text: "text-marigold-700", note: "they fixed it themselves" },
+    { key: "admin", label: "sent to you", n: g.to_admin, tone: "bg-ink-100 border-ink-500", text: "text-ink-700", note: pending ? `${pending} still waiting` : "all decided", href: "/admin/verifications" },
+    { key: "blocked", label: "blocked", n: g.blocked, tone: "bg-missing border-missing", text: "text-missing", note: "wrong card, wrong face or a second account" },
+  ];
+  const pct = g.attempts ? Math.round((g.let_in / g.attempts) * 100) : null;
+  return (
+    <section aria-label={`Sign-ups in the last ${g.days} days`} className="rounded-2xl border border-line bg-surface p-6 sm:p-8">
+      <p className="text-sm font-semibold">The last {g.days} days at the gate</p>
+      <div className="mt-6 grid items-center gap-y-6 sm:grid-cols-[auto_1fr_auto]">
+        <div>
+          <p className="text-[44px] font-extrabold leading-none tracking-tight num">{g.attempts}</p>
+          <p className="mt-1 text-[13px] text-muted">tried to sign up</p>
+        </div>
+        <div className="relative mx-0 hidden h-12 sm:mx-6 sm:block" aria-hidden>
+          <motion.span className="absolute left-0 right-0 top-1/2 h-[3px] origin-left -translate-y-1/2 rounded-full bg-ink-600"
+            initial={reduce ? false : { scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ duration: 0.8, ease: [0.3, 0.7, 0.2, 1] }} />
+          {["card read", "face matched", "one per person"].map((t, i) => (
+            <motion.span key={t} className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2" style={{ left: `${22 + i * 28}%` }}
+              initial={reduce ? false : { scale: 0, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ delay: 0.25 + i * 0.15, type: "spring", stiffness: 500, damping: 24 }}>
+              <span className="block size-4 rounded-full border-[3px] border-ink-600 bg-surface" />
+              <span className="absolute left-1/2 top-6 -translate-x-1/2 whitespace-nowrap text-[11px] text-muted">{t}</span>
+            </motion.span>
+          ))}
+        </div>
+        <div className="sm:text-right">
+          <p className="text-[44px] font-extrabold leading-none tracking-tight text-ontime num">{g.let_in}</p>
+          <p className="mt-1 text-[13px] text-muted">let in automatically{pct !== null ? `, ${pct}%` : ""}</p>
+        </div>
+      </div>
+      <ul className="mt-8 grid gap-4 border-t border-dashed border-line pt-6 sm:grid-cols-3">
+        {exits.map((x, i) => {
+          const body = (
+            <motion.div className="flex items-start gap-3" initial={reduce ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.7 + i * 0.1 }}>
+              <span className={cx("mt-1.5 size-3 shrink-0 rounded-full border-2", x.tone)} />
+              <span>
+                <span className={cx("block text-[24px] font-bold leading-none num", x.text)}>{x.n}</span>
+                <span className="mt-1 block text-[13px] font-medium">{x.label}</span>
+                <span className="block text-[12px] text-muted">{x.note}</span>
+              </span>
+            </motion.div>
+          );
+          return <li key={x.key}>{x.href ? <Link to={x.href} className="block rounded-lg hover:bg-paper">{body}</Link> : body}</li>;
+        })}
+      </ul>
+    </section>
   );
 }
 

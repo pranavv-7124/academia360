@@ -334,3 +334,15 @@ def test_college_can_be_typed_instead_of_picked(client):
                institution_name="Some Unknown College")
     assert r.status_code == 404 and "isn't on Academia 360 yet" in r.json()["detail"]
     assert inst
+
+
+def test_gate_counts_where_each_sign_up_ended_up(client, admin):
+    before = client.get("/api/admin/overview", headers=auth(admin["token"])).json()["gate"]
+    card("gita", name="Gita Rane", id_number="1RV22CS201")
+    assert signup(client, key="gita", person="gita", name="Gita Rane", roll_number="1RV22CS201").status_code == 200
+    card("hari", name="Hari Kulkarni", id_number=None)
+    assert signup(client, key="hari", person="hari", card_person="hari~old", name="Hari Kulkarni", roll_number="1RV22CS202").status_code == 422
+    gate = client.get("/api/admin/overview", headers=auth(admin["token"])).json()["gate"]
+    assert gate["days"] == 30
+    assert gate["let_in"] == before["let_in"] + 1 and gate["retake"] == before["retake"] + 1
+    assert gate["attempts"] == before["attempts"] + 2

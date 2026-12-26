@@ -269,7 +269,7 @@ export default function SignupPage({ kind: initialKind }: { kind?: Kind }) {
 
   return (
     <Shell>
-      <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
+      <h1 className="text-[28px] font-extrabold leading-tight tracking-[-0.025em] sm:text-[36px]">{title}</h1>
       <p className="mt-1 text-sm text-muted">
         {kind === "student" && <>Every account is checked against a college ID card, so only real students get in. <Link to="/login" className="font-medium text-ink-600 hover:underline">Sign in</Link> if you already have one.</>}
         {kind === "teacher-request" && <>Teacher accounts are approved by your college admin. Got an invite email? Use the link in it instead.</>}

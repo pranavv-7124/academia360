@@ -530,6 +530,21 @@ def seed_verification_queue(studs):
         for email, roll, summary in [("fake.student@gmail.com", ROLL(999), f"The card shows {ROLL(14)}, but you entered {ROLL(999)}."),
                                      ("x.user@demo.edu", ROLL(7), "Your face doesn't match the photo on the ID card.")]:
             db.add(VerificationAttempt(workspace_id=ws.id, email=email, roll_number=roll, outcome="failed", summary=summary))
+        # A month at the gate: every verified student got in automatically, a few after retaking a blurry photo,
+        # and the people now waiting for the admin each left a "sent to admin" attempt.
+        from sqlalchemy import select as _select
+        from app.models import User as _User
+        rng = random.Random(7)
+        verified = db.execute(_select(_User).where(_User.workspace_id == ws.id, _User.role == "student", _User.status == "verified")).scalars().all()
+        for n, u in enumerate(verified):
+            at = clock.now() - timedelta(days=rng.randint(2, 27), hours=rng.randint(0, 12))
+            if n % 4 == 1:  # took a second photo first
+                db.add(VerificationAttempt(workspace_id=ws.id, email=u.email, roll_number=u.roll_number, outcome="retake",
+                                           summary="The ID number on the card couldn't be read.", created_at=at - timedelta(minutes=4)))
+            db.add(VerificationAttempt(workspace_id=ws.id, email=u.email, roll_number=u.roll_number, outcome="verified", summary="approved", created_at=at))
+        for r in db.execute(_select(VerificationRequest).where(VerificationRequest.workspace_id == ws.id, VerificationRequest.status == "pending")).scalars():
+            db.add(VerificationAttempt(workspace_id=ws.id, email=r.entered.get("email", ""), roll_number=r.entered.get("roll_number"),
+                                       outcome="pending", summary="review", created_at=clock.now() - timedelta(hours=3)))
         db.commit()
 
 

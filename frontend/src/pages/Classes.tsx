@@ -1,3 +1,4 @@
+import { m as motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, Copy, Plus, RefreshCw, Upload, UserMinus, Users } from "lucide-react";
 import { useState } from "react";
@@ -9,7 +10,7 @@ import { api } from "../lib/api";
 import { Classwork } from "../components/Classwork";
 import { NoticesTab, NotesTab } from "../components/Community";
 import { useAuth } from "../lib/auth";
-import { relative } from "../lib/format";
+import { marks, relative } from "../lib/format";
 import { classColor } from "./Dashboard";
 
 export function JoinClassButton() {
@@ -24,10 +25,10 @@ export function JoinClassButton() {
   });
   return (
     <>
-      <Button icon={<Plus className="size-4" />} onClick={() => setOpen(true)}>Join a class</Button>
-      <Modal open={open} onClose={() => setOpen(false)} title="Join a class" footer={<>
+      <Button icon={<Plus className="size-4" />} onClick={() => setOpen(true)}>Join a course</Button>
+      <Modal open={open} onClose={() => setOpen(false)} title="Join a course" footer={<>
         <Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
-        <Button loading={join.isPending} disabled={code.length < 4} onClick={() => join.mutate()}>Join class</Button></>}>
+        <Button loading={join.isPending} disabled={code.length < 4} onClick={() => join.mutate()}>Join course</Button></>}>
         <Field label="Class code" hint="Your teacher shares a 6-character code.">
           <Input autoFocus value={code} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))} maxLength={8}
             className="h-14 text-center font-mono text-2xl tracking-[0.3em]" onKeyDown={(e) => e.key === "Enter" && code.length >= 4 && join.mutate()} />
@@ -77,42 +78,81 @@ export default function Classes() {
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-2xl font-bold tracking-tight">Classes</h1>
-        {isTeacher ? <Button icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>New class</Button> : <JoinClassButton />}
+        <div>
+          <h1 className="text-[34px] font-extrabold leading-none tracking-[-0.03em] sm:text-[44px]">Courses</h1>
+          <p className="mt-3 text-[15px] text-slate-ink/80">{isTeacher ? "Each course as a line: every assignment you've set is a station on it." : "Each course as a line: every assignment is a station, filled in as you hand it in."}</p>
+        </div>
+        {isTeacher ? <Button icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>New course</Button> : <JoinClassButton />}
       </div>
       {active.length === 0 ? (
-        <Empty icon={<BookOpen className="size-8" />} title={isTeacher ? "No classes yet" : "You haven't joined a class"}>
-          {isTeacher ? "Create a class, then share its code with students or import your roster." : "Ask your teacher for the class code."}
+        <Empty icon={<BookOpen className="size-8" />} title={isTeacher ? "No courses yet" : "You haven't joined a course"}>
+          {isTeacher ? "Create a course, then share its code with students or import your roster." : "Ask your teacher for the course code."}
         </Empty>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {active.map((c: any) => (
-            <Link key={c.id} to={`/classes/${c.id}`} className="group relative overflow-hidden rounded-xl border border-line bg-surface p-5 transition-colors hover:border-ink-300">
-              <span className="absolute inset-y-0 left-0 w-1" style={{ background: classColor(c.color) }} />
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-[13px] text-muted">{[c.subject_code, c.section && `Section ${c.section}`].filter(Boolean).join(", ") || "Class"}</p>
-                  <h2 className="mt-0.5 font-semibold leading-snug group-hover:text-ink-700">{c.name}</h2>
-                </div>
-                {c.role !== "student" && <span className="rounded-md bg-paper px-2 py-1 font-mono text-xs text-muted">{c.join_code}</span>}
-              </div>
-              <div className="mt-5 flex items-center gap-4 text-[13px] text-muted">
-                <span className="flex items-center gap-1.5"><Users className="size-3.5" />{c.students}</span>
-                <span>{c.assignments} assignment{c.assignments === 1 ? "" : "s"}</span>
-                {c.role === "student" && c.teacher && <span className="truncate">{c.teacher}</span>}
-              </div>
-              {c.next_deadline && (
-                <p className="mt-3 truncate border-t border-line pt-3 text-[13px]">
-                  <span className="text-muted">Next:</span> {c.next_title} <span className="text-marigold-700">{relative(c.next_deadline)}</span>
-                </p>
-              )}
-            </Link>
-          ))}
-        </div>
+        <ul className="space-y-4">
+          {active.map((c: any, n: number) => <CourseLine key={c.id} c={c} delay={n * 0.06} />)}
+        </ul>
       )}
       {archived.length > 0 && <p className="text-sm text-muted">{archived.length} archived class{archived.length > 1 ? "es" : ""} hidden.</p>}
       <CreateClassModal open={creating} onClose={() => { setCreating(false); params.delete("new"); setParams(params); }} />
     </div>
+  );
+}
+
+/** One course as a line of its assignments, oldest to newest, so you see how the whole course is going. */
+function CourseLine({ c, delay }: { c: any; delay: number }) {
+  const qa = useQuery({ queryKey: ["assignments", c.id], queryFn: () => api<any[]>(`/api/classes/${c.id}/assignments`) });
+  const staff = c.role !== "student";
+  const list = (qa.data || []).filter((a) => a.status !== "draft").sort((x, y) => x.deadline.localeCompare(y.deadline));
+  const now = Date.now();
+  const stop = (a: any) => {
+    const past = new Date(a.deadline).getTime() < now;
+    if (staff) {
+      const st = a.stats || {};
+      return st.graded >= st.submitted && st.submitted ? { cls: "bg-ontime border-ontime", note: "marked" }
+        : past ? { cls: "bg-ink-600 border-ink-600", note: `${st.submitted} in, ${Math.max(0, st.submitted - st.graded)} to mark` }
+        : { cls: "bg-surface border-ink-600", note: `${st.submitted} of ${st.students} in` };
+    }
+    const me = a.me || {};
+    return me.final !== null && me.final !== undefined ? { cls: "bg-ontime border-ontime", note: `${marks(me.final)}/${marks(a.max_marks)}` }
+      : me.state === "missing" ? { cls: "bg-missing border-missing", note: "missed" }
+      : me.state === "late" ? { cls: "bg-late border-late", note: "handed in late" }
+      : me.state === "submitted" ? { cls: "bg-ink-600 border-ink-600", note: "handed in" }
+      : { cls: "bg-surface border-ink-600", note: `due ${relative(a.deadline)}` };
+  };
+  return (
+    <motion.li initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay, duration: 0.3 }}>
+      <Link to={`/classes/${c.id}`} className="group relative block overflow-hidden rounded-2xl border border-line bg-surface py-5 pl-7 pr-5 transition-colors hover:border-ink-300">
+        <span aria-hidden className="absolute inset-y-0 left-0 w-2" style={{ background: classColor(c.color) }} />
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[13px] text-muted">{[c.subject_code, c.section && `Section ${c.section}`, !staff && c.teacher].filter(Boolean).join(", ") || "Course"}</p>
+            <h2 className="mt-0.5 text-[20px] font-bold leading-snug tracking-tight group-hover:text-ink-700">{c.name}</h2>
+          </div>
+          <div className="flex items-center gap-4 text-[13px] text-muted">
+            <span className="flex items-center gap-1.5"><Users className="size-3.5" />{c.students}</span>
+            {staff && <span className="rounded-md bg-paper px-2 py-1 font-mono text-xs">{c.join_code}</span>}
+          </div>
+        </div>
+        <div className="mt-5 overflow-x-auto pb-1">
+          {list.length === 0 ? <p className="text-sm text-muted">No assignments yet.</p> : (
+            <ol className="relative flex min-w-max items-start" aria-label={`${c.name} assignments`}>
+              {list.map((a, i) => {
+                const st = stop(a);
+                return (
+                  <li key={a.id} className="relative w-[150px] shrink-0 pr-3">
+                    {i < list.length - 1 && <span aria-hidden className={cx("absolute left-3 right-0 top-[6px] h-0.5", new Date(list[i + 1].deadline).getTime() < now ? "bg-ink-600" : "trail-dotted-x")} />}
+                    <span aria-hidden className={cx("relative block size-3.5 rounded-full border-[3px]", st.cls)} />
+                    <p className="mt-2 truncate text-[12.5px] font-medium">{a.title}</p>
+                    <p className="truncate text-[11.5px] text-muted">{st.note}</p>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </div>
+      </Link>
+    </motion.li>
   );
 }
 
@@ -130,19 +170,19 @@ export function ClassDetail() {
   const staff = c.role !== "student";
   return (
     <div className="space-y-6">
-      <div className="relative overflow-hidden rounded-2xl border border-line bg-surface px-6 py-6">
-        <span className="absolute inset-x-0 top-0 h-1" style={{ background: classColor(c.color) }} />
-        <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="relative pl-6">
+        <span aria-hidden className="absolute inset-y-1 left-0 w-2 rounded-full" style={{ background: classColor(c.color) }} />
+        <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-sm text-muted">{[c.subject_code, c.section && `Section ${c.section}`, c.term].filter(Boolean).join(", ")}</p>
-            <h1 className="mt-1 text-2xl font-bold tracking-tight">{c.name}</h1>
-            {c.description && <p className="mt-2 max-w-2xl text-sm text-muted">{c.description}</p>}
+            <h1 className="mt-1 text-[30px] font-extrabold leading-tight tracking-[-0.025em] sm:text-[38px]">{c.name}</h1>
+            {c.description && <p className="mt-2 max-w-2xl text-[15px] text-slate-ink/75">{c.description}</p>}
           </div>
           {staff && <JoinCode classId={c.id} code={c.join_code} />}
         </div>
       </div>
       <Tabs value={tab} onChange={setTab} items={[
-        { value: "assignments", label: "Classwork", count: qa.data?.length },
+        { value: "assignments", label: "Syllabus", count: qa.data?.length },
         { value: "notes", label: "Notes" },
         { value: "notices", label: "Notices" },
         ...(staff ? [{ value: "people" as const, label: "People", count: c.student_count }, { value: "insights" as const, label: "Insights" }] : []),

@@ -36,7 +36,7 @@ function fresh(): State {
   const dt = /^(created_at|updated_at|deadline|opens_at|hard_cutoff|received_at|requested_deadline|granted_deadline|decided_at|released_at|resolved_at|at|verified_at|cgpa_updated_at|expires_at|used_at|ended_at|read_at)$/;
   for (const rows of Object.values(data.tables)) for (const r of rows) for (const k of Object.keys(r))
     if (dt.test(k) && typeof r[k] === "string") r[k] = new Date(new Date(r[k]).getTime() + shift).toISOString();
-  const st: State = { v: 6, tables: data.tables, files: data.files, secret: uid() + uid() };
+  const st: State = { v: 7, tables: data.tables, files: data.files, secret: uid() + uid() };
   S = st;
   for (const s of T("submissions")) s.signature = sign(s);
   // rebuild the hash chain over the shifted timestamps
@@ -48,7 +48,7 @@ function fresh(): State {
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) { const st = JSON.parse(raw); if (st.v === 6) { S = st; return; } }
+    if (raw) { const st = JSON.parse(raw); if (st.v === 7) { S = st; return; } }
   } catch { /* storage unavailable or corrupt */ }
   S = fresh();
   persist();
@@ -762,7 +762,12 @@ on("GET", "/api/admin/overview", (_, c) => {
   return { institution: { id: ws.id, name: ws.name }, pending: T("verification_requests").filter((r) => r.workspace_id === ws.id && r.status === "pending").length,
     students: users.filter((u) => u.role === "student" && u.status === "verified").length, teachers: users.filter((u) => u.role === "teacher" && u.status === "verified").length,
     open_invites: T("staff_invites").filter((i) => i.workspace_id === ws.id && !i.used_at && !i.revoked && D(i.expires_at) > now()).length,
-    failed_24h: T("verification_attempts").filter((x) => x.workspace_id === ws.id && ["failed", "duplicate"].includes(x.outcome) && +D(x.created_at) >= day).length };
+    failed_24h: T("verification_attempts").filter((x) => x.workspace_id === ws.id && ["failed", "duplicate"].includes(x.outcome) && +D(x.created_at) >= day).length,
+    gate: (() => {  // the last 30 days at the door, as in backend/app/modules/admin.py
+      const month = T("verification_attempts").filter((x) => x.workspace_id === ws.id && +D(x.created_at) >= +now() - 30 * 86400_000);
+      const n = (o: string) => month.filter((x) => x.outcome === o).length;
+      return { days: 30, attempts: month.length, let_in: n("verified"), retake: n("retake"), to_admin: n("pending"), blocked: n("failed") + n("duplicate") };
+    })() };
 });
 on("GET", "/api/admin/verifications", (_, c) => { const a = requireAdmin(c.u()); const st = c.query.get("status") || "pending";
   return T("verification_requests").filter((r) => r.workspace_id === a.workspace_id && (st === "all" || r.status === st)).sort((x, y) => y.created_at.localeCompare(x.created_at)).map((r) => reqOut(r)); });

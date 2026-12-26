@@ -286,7 +286,7 @@ function Workspace({ d }: { d: any }) {
 
           <PrivateComments assignmentId={a.id} studentId={d.student.id} studentName={d.student.name} />
 
-          <div className="sticky bottom-[calc(max(env(safe-area-inset-bottom),12px)+80px)] z-10 flex gap-2 rounded-xl border border-line bg-surface/95 p-2 shadow-lg backdrop-blur">
+          <div className="sticky bottom-[calc(max(env(safe-area-inset-bottom),12px)+80px)] lg:bottom-3 z-10 flex gap-2 rounded-xl border border-line bg-surface/95 p-2 shadow-lg backdrop-blur">
             <Button variant="secondary" className="flex-1" disabled={!complete || overLimit || (override && !overrideReason.trim())} loading={save.isPending && !save.variables?.release} onClick={() => save.mutate({ release: false, next: true })}>
               Save{d.next_student ? " and next" : ""}
             </Button>
