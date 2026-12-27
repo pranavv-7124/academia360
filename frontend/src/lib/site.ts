@@ -6,7 +6,7 @@ export const TEAM: Member[] = [
     github: "https://github.com/pranavv-7124", linkedin: "https://www.linkedin.com/in/pranavkalbhor-7124-" },
   { name: "Tejas Gavhane", role: "Co-founder", email: "tgavhane340@gmail.com",
     github: "https://github.com/tjsss10", linkedin: "https://www.linkedin.com/in/tejas-gavhane-b25455324/" },
-  { name: "Om Akolkar", role: "Co-founder", email: "omakolkar04@gmail.com",
+  { name: "Om Akolkar", role: "Co-founder", email: "omakolkar4@gmail.com",
     github: "https://github.com/omakolkar4", linkedin: "https://www.linkedin.com/in/om-akolkar07/" },
 ];
 

@@ -256,7 +256,7 @@ Academia 360 is built and owned by its three co-founders, with guidance from the
 |---|---|---|---|
 | **Pranav Kalbhor** | [pranavkalbhor07@gmail.com](mailto:pranavkalbhor07@gmail.com) | [pranavv-7124](https://github.com/pranavv-7124) | [pranavkalbhor-7124-](https://www.linkedin.com/in/pranavkalbhor-7124-) |
 | **Tejas Gavhane** | [tgavhane340@gmail.com](mailto:tgavhane340@gmail.com) | [tjsss10](https://github.com/tjsss10) | [tejas-gavhane](https://www.linkedin.com/in/tejas-gavhane-b25455324/) |
-| **Om Akolkar** | [omakolkar04@gmail.com](mailto:omakolkar04@gmail.com) | [omakolkar4](https://github.com/omakolkar4) | [om-akolkar07](https://www.linkedin.com/in/om-akolkar07/) |
+| **Om Akolkar** | [omakolkar4@gmail.com](mailto:omakolkar4@gmail.com) | [omakolkar4](https://github.com/omakolkar4) | [om-akolkar07](https://www.linkedin.com/in/om-akolkar07/) |
 
 **Project guide:** Chhaya Mhaske guides the project's direction and reviews each milestone with the team.
 
